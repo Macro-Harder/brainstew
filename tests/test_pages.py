@@ -1,292 +1,488 @@
-"""Tests for page discovery and link extraction."""
+"""Slice S-02, page discovery. AC-4 in part: the discovery and
+symlink-skip part, with the discovery form of DESIGN-BRIEF.md
+sections 5.4 and 5.7 and DESIGN-PLAN.md section 3.3, opening 20, and
+opening 21.
 
-from pathlib import Path
+Discovery walks the four page folders in the order sources, entities,
+concepts, synthesis, files in ascending file name order, non-recursive,
+.md files only. A symlinked page file or page folder is skipped in
+discovery and recorded in the PageSet skipped list, never refused at
+that level and never followed. Root resolution is the separate
+construction of opening 21: resolve_root refuses, as a Refused result,
+a symlinked root component, wiki directory, index file, or log file,
+and does not refuse for a symlinked ancestor above the root.
 
-from brainstew.pages import discover_pages
+Product modules are imported inside test bodies, never at module
+level, so this file collects cleanly while the product does not exist
+and every failure is attributable to the missing product alone.
+"""
 
-FM = "---\ntitle: {title}\ntype: {type}\nsummary: {summary}\nsources: [raw/a.txt]\nupdated: 2026-01-20\n---\n\n{body}\n"
+import dataclasses
+import os
 
-
-def write_page(wiki: Path, folder: str, name: str, text: str) -> None:
-    d = wiki / folder
-    d.mkdir(parents=True, exist_ok=True)
-    (d / name).write_text(text, encoding="utf-8")
-
-
-def make_page(title: str, folder: str, body: str = "Body.") -> str:
-    return FM.format(title=title, type=folder, summary=f"{title} summary", body=body)
-
-
-def build_wiki(tmp_path: Path) -> Path:
-    wiki = tmp_path / "wiki"
-    write_page(wiki, "sources", "fresnel-lens.md", make_page("Fresnel Lens", "sources", "See [[lighthouse]]."))
-    write_page(wiki, "entities", "lighthouse.md", make_page("Lighthouse", "entities"))
-    write_page(wiki, "concepts", "optics.md", make_page("Optics", "concepts"))
-    write_page(wiki, "synthesis", "summary.md", make_page("Summary", "synthesis"))
-    (wiki / "sources" / "sub").mkdir()
-    write_page(wiki, "sources", "sub/deep.md", make_page("Deep", "sources"))
-    (wiki / "index.md").write_text("# Wiki Index\n", encoding="utf-8")
-    (wiki / "log.md").write_text("# Wiki Log\n", encoding="utf-8")
-    (wiki / "notes.md").write_text("# Not a page\n", encoding="utf-8")
-    (wiki / "synthesis" / ".gitkeep").write_text("", encoding="utf-8")
-    return wiki
+import pytest
 
 
-def test_discovers_all_four_folders(tmp_path: Path) -> None:
-    pages = discover_pages(build_wiki(tmp_path))
-    slugs = [p.slug for _, p in pages]
-    assert slugs == ["fresnel-lens", "lighthouse", "optics", "summary"]
+PAGE = """---
+title: {title}
+type: {kind}
+summary: {summary}
+sources: {sources}
+updated: 2026-01-15
+---
+{body}
+"""
+
+FOLDERS = (
+    ("sources", "source"),
+    ("entities", "entity"),
+    ("concepts", "concept"),
+    ("synthesis", "synthesis"),
+)
 
 
-def test_ignores_root_files_and_nested_dirs(tmp_path: Path) -> None:
-    pages = discover_pages(build_wiki(tmp_path))
-    paths = [p for p, _ in pages]
-    assert all(p.parent.name in ("sources", "entities", "concepts", "synthesis") for p in paths)
-    assert not any(p.name in ("index.md", "log.md", "notes.md") for p in paths)
-    assert not any(p.parent.name == "sub" for p in paths)
-
-
-def test_page_fields(tmp_path: Path) -> None:
-    page = discover_pages(build_wiki(tmp_path))[0][1]
-    assert page.slug == "fresnel-lens"
-    assert page.folder == "sources"
-    assert page.meta["title"] == "Fresnel Lens"
-    assert page.meta["sources"] == ["raw/a.txt"]
-    assert page.body.startswith("See [[lighthouse]].")
-
-
-def test_link_extraction(tmp_path: Path) -> None:
-    page = next(p for _, p in discover_pages(build_wiki(tmp_path)) if p.slug == "fresnel-lens")
-    assert page.links == ["lighthouse"]
-
-
-def test_multiple_links_in_order(tmp_path: Path) -> None:
-    wiki = tmp_path / "wiki"
-    write_page(
-        wiki,
-        "concepts",
-        "multi.md",
-        make_page("Multi", "concepts", "A [[b]] and [[c]] and back to [[b]]."),
+def write_page(folder, slug, kind=None, title=None, body="A claim.\n"):
+    folder.mkdir(parents=True, exist_ok=True)
+    kind = kind or dict(FOLDERS)[folder.name]
+    sources = "[raw/river.txt]" if kind == "source" else "[]"
+    if kind == "synthesis":
+        sources = "[river-source]"
+    text = PAGE.format(
+        title=title or slug.replace("-", " ").title(),
+        kind=kind,
+        summary="Summary of " + slug,
+        sources=sources,
+        body=body,
     )
-    page = discover_pages(wiki)[0][1]
-    assert page.links == ["b", "c", "b"]
+    path = folder / (slug + ".md")
+    path.write_text(text, encoding="utf-8")
+    return path
 
 
-def test_load_page_returns_none_for_invalid_frontmatter(tmp_path: Path) -> None:
-    from brainstew.pages import load_page
-
-    wiki = tmp_path / "wiki"
-    write_page(wiki, "sources", "badfm.md", "no fence here\n")
-    path = wiki / "sources" / "badfm.md"
-    result = load_page(path)
-    assert result == (path, None)
-
-
-def test_unparseable_page_reports_path_with_none(tmp_path: Path) -> None:
-    wiki = tmp_path / "wiki"
-    write_page(wiki, "sources", "broken.md", "no fence here\n")
-    (wiki / "sources" / "good.md").write_text(make_page("Good", "sources"), encoding="utf-8")
-    pages = discover_pages(wiki)
-    broken = dict(pages)
-    assert broken[wiki / "sources" / "broken.md"] is None
-    assert broken[wiki / "sources" / "good.md"] is not None
+def make_wiki(root, pages=()):
+    """pages: tuples of (folder name, slug). Returns the root path."""
+    wiki = root / "wiki"
+    wiki.mkdir(parents=True, exist_ok=True)
+    (root / "AGENTS.md").write_text("# Test Wiki\n", encoding="utf-8")
+    (wiki / "index.md").write_text("# Test Wiki\n", encoding="utf-8")
+    (wiki / "log.md").write_text("", encoding="utf-8")
+    for folder_name, slug in pages:
+        write_page(wiki / folder_name, slug)
+    return root
 
 
-def test_symlinked_page_outside_wiki_is_not_discovered(tmp_path: Path) -> None:
-    wiki = tmp_path / "wiki"
-    write_page(wiki, "sources", "real.md", make_page("Real", "sources"))
-    (wiki / "sources" / "good.md").write_text(make_page("Good", "sources"), encoding="utf-8")
+def fields_of(value):
+    if dataclasses.is_dataclass(value):
+        return {f.name: getattr(value, f.name) for f in dataclasses.fields(value)}
+    return {}
+
+
+def get_named(value, names, what):
+    data = fields_of(value)
+    for name in names:
+        if name in data:
+            return data[name]
+    raise AssertionError(what + " not reachable under any planned name: " + repr(names))
+
+
+def pages_of(page_set):
+    return list(get_named(page_set, ("pages", "records", "page_records"), "page list"))
+
+
+def skipped_of(page_set):
+    return list(
+        get_named(page_set, ("skipped", "skipped_paths", "skipped_files"), "skipped list")
+    )
+
+
+def skipped_count_of(page_set):
+    data = fields_of(page_set)
+    if "skipped_count" in data:
+        return data["skipped_count"]
+    return len(skipped_of(page_set))
+
+
+def unreadable_count_of(page_set):
+    data = fields_of(page_set)
+    for name in ("unreadable_count", "unreadable"):
+        if name in data and isinstance(data[name], int):
+            return data[name]
+    raise AssertionError("unreadable count not reachable on the page set")
+
+
+def stray_of(page_set):
+    return list(get_named(page_set, ("stray", "strays", "stray_list"), "stray list"))
+
+
+def stray_counts_of(page_set):
+    data = fields_of(page_set)
+    md = None
+    other = None
+    for name in ("stray_markdown_count", "stray_markdown", "markdown_stray_count"):
+        if name in data and isinstance(data[name], int):
+            md = data[name]
+    for name in ("stray_other_count", "stray_other", "other_stray_count"):
+        if name in data and isinstance(data[name], int):
+            other = data[name]
+    if md is None or other is None:
+        strays = stray_of(page_set)
+        md = sum(1 for p in strays if str(p).endswith(".md"))
+        other = len(strays) - md
+    return md, other
+
+
+def discover(root):
+    from brainstew.pages import discover_pages
+
+    return discover_pages(root)
+
+
+def slugs(page_set):
+    return [getattr(p, "slug", None) for p in pages_of(page_set)]
+
+
+# ---------------------------------------------------------------------
+# Discovery form
+# ---------------------------------------------------------------------
+
+
+def test_discovery_finds_pages_in_folder_order_then_file_name_order(tmp_path):
+    root = make_wiki(
+        tmp_path,
+        pages=(
+            ("concepts", "zebra-concept"),
+            ("sources", "river-source"),
+            ("sources", "alpha-source"),
+            ("entities", "ferry-entity"),
+            ("synthesis", "overview"),
+        ),
+    )
+    page_set = discover(root)
+    assert slugs(page_set) == [
+        "alpha-source",
+        "river-source",
+        "ferry-entity",
+        "zebra-concept",
+        "overview",
+    ]
+
+
+def test_discovery_records_page_shape_fields(tmp_path):
+    root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
+    (page,) = pages_of(discover(root))
+    assert page.slug == "river-source"
+    assert str(page.path).endswith("river-source.md")
+    assert getattr(page.page_type, "name", str(page.page_type)) in ("Source", "source")
+    assert page.title == "River Source"
+    assert page.summary == "Summary of river-source"
+    assert tuple(page.sources) == ("raw/river.txt",)
+    assert page.updated.isoformat() == "2026-01-15"
+    assert page.body.rstrip().endswith("A claim.")
+
+
+def test_discovery_is_non_recursive_and_markdown_only(tmp_path):
+    root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
+    nested = tmp_path / "wiki" / "sources" / "nested"
+    nested.mkdir()
+    write_page(nested, "nested-page", kind="source")
+    (tmp_path / "wiki" / "sources" / "notes.txt").write_text(
+        "not a page\n", encoding="utf-8"
+    )
+    page_set = discover(root)
+    assert slugs(page_set) == ["river-source"]
+
+
+def test_absent_page_folders_are_treated_as_empty(tmp_path):
+    root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
+    page_set = discover(root)
+    assert slugs(page_set) == ["river-source"]
+    assert skipped_count_of(page_set) == 0
+
+
+def test_stray_files_are_recorded_and_counted_split(tmp_path):
+    root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
+    nested = tmp_path / "wiki" / "sources" / "nested"
+    nested.mkdir()
+    write_page(nested, "nested-page", kind="source")
+    (tmp_path / "wiki" / "loose.md").write_text("# Loose\n", encoding="utf-8")
+    (tmp_path / "wiki" / "sources" / "notes.txt").write_text(
+        "not a page\n", encoding="utf-8"
+    )
+    page_set = discover(root)
+    md_count, other_count = stray_counts_of(page_set)
+    assert md_count == 2
+    assert other_count == 1
+    # A stray file stands in no part of the skipped figure.
+    assert skipped_count_of(page_set) == 0
+
+
+def test_clean_wiki_has_no_strays_and_no_skips(tmp_path):
+    root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
+    page_set = discover(root)
+    assert stray_counts_of(page_set) == (0, 0)
+    assert skipped_count_of(page_set) == 0
+    assert unreadable_count_of(page_set) == 0
+
+
+def test_schema_name_is_carried_on_the_page_set(tmp_path):
+    root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
+    page_set = discover(root)
+    assert get_named(page_set, ("schema_name",), "schema name") == "Test Wiki"
+
+
+# ---------------------------------------------------------------------
+# Read bounds as discovery outcomes (brief section 5.7)
+# ---------------------------------------------------------------------
+
+
+def test_oversize_page_stands_as_a_faulted_page_with_the_size(tmp_path):
+    root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
+    big = tmp_path / "wiki" / "sources" / "big-page.md"
+    big.write_bytes(b"x" * 1_000_001)
+    page_set = discover(root)
+    by_slug = {p.slug: p for p in pages_of(page_set)}
+    assert "big-page" in by_slug
+    faulted = by_slug["big-page"]
+    assert type(faulted).__name__ == "FaultedPage"
+    assert not hasattr(faulted, "body")
+    state = faulted.read_state
+    assert type(state).__name__ == "Oversize"
+    size = get_named(state, ("size", "size_bytes", "bytes"), "oversize size")
+    assert size == 1_000_001
+    assert unreadable_count_of(page_set) >= 1
+
+
+def test_undecodable_page_stands_as_a_faulted_page(tmp_path):
+    root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
+    bad = tmp_path / "wiki" / "sources" / "bad-bytes.md"
+    bad.write_bytes(b"\xff\xfe\x00 not utf-8")
+    page_set = discover(root)
+    by_slug = {p.slug: p for p in pages_of(page_set)}
+    assert type(by_slug["bad-bytes"]).__name__ == "FaultedPage"
+    assert type(by_slug["bad-bytes"].read_state).__name__ == "Unreadable"
+    assert unreadable_count_of(page_set) >= 1
+
+
+def test_frontmatter_faulted_page_carries_no_content_fields(tmp_path):
+    root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
+    broken = tmp_path / "wiki" / "sources" / "broken-page.md"
+    broken.write_text("no fence at all\n", encoding="utf-8")
+    page_set = discover(root)
+    by_slug = {p.slug: p for p in pages_of(page_set)}
+    faulted = by_slug["broken-page"]
+    assert type(faulted).__name__ == "FaultedPage"
+    assert type(faulted.read_state).__name__ == "FrontmatterFaulted"
+    assert not hasattr(faulted, "body")
+
+
+# ---------------------------------------------------------------------
+# Symlink skip in discovery (AC-4 discovery part, opening 21):
+# a symlinked page file or page folder is skipped and recorded,
+# never followed and never a refusal at this level.
+# ---------------------------------------------------------------------
+
+
+def test_symlinked_page_file_is_skipped_and_recorded(tmp_path):
+    root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
     outside = tmp_path / "outside.md"
-    outside.write_text(make_page("Outside", "sources"), encoding="utf-8")
-    (wiki / "sources" / "escape.md").symlink_to(outside)
-    pages = discover_pages(wiki)
-    paths = [p for p, _ in pages]
-    assert wiki / "sources" / "escape.md" not in paths
-    assert wiki / "sources" / "real.md" in paths
-    assert wiki / "sources" / "good.md" in paths
+    outside.write_text("outside\n", encoding="utf-8")
+    os.symlink(outside, tmp_path / "wiki" / "sources" / "linked-page.md")
+    page_set = discover(root)
+    assert slugs(page_set) == ["river-source"]
+    assert skipped_count_of(page_set) == 1
+    assert any("linked-page" in str(p) for p in skipped_of(page_set))
 
 
-def test_symlinked_page_is_not_linted_even_when_it_points_to_another_page(tmp_path: Path) -> None:
-    from brainstew.lint import lint
-
-    wiki = tmp_path / "wiki"
-    write_page(wiki, "sources", "real.md", make_page("Real", "sources"))
-    (wiki / "sources" / "escape.md").symlink_to(wiki / "sources" / "real.md")
-    (wiki / "index.md").write_text("# Wiki Index\n", encoding="utf-8")
-    (wiki / "log.md").write_text("# Wiki Log\n", encoding="utf-8")
-    issues = lint(wiki)
-    paths = [i.path for i in issues]
-    assert all("escape.md" not in p for p in paths)
-
-
-def test_symlinked_subdirectory_not_discovered(tmp_path: Path) -> None:
-    wiki = tmp_path / "wiki"
-    write_page(wiki, "sources", "real.md", make_page("Real", "sources"))
-    (wiki / "sources" / "good.md").write_text(make_page("Good", "sources"), encoding="utf-8")
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "leaked.md").write_text(make_page("Leaked", "sources"), encoding="utf-8")
-    (wiki / "sources" / "sub").symlink_to(outside)
-    pages = discover_pages(wiki)
-    paths = [p for p, _ in pages]
-    assert wiki / "sources" / "real.md" in paths
-    assert wiki / "sources" / "good.md" in paths
-    assert all(p.name != "leaked.md" for p in paths)
-    assert len(paths) == 2
+def test_symlinked_page_folder_is_skipped_and_recorded(tmp_path):
+    root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
+    outside_dir = tmp_path / "outside-pages"
+    outside_dir.mkdir()
+    write_page(outside_dir, "outside-page", kind="entity")
+    os.symlink(outside_dir, tmp_path / "wiki" / "entities", target_is_directory=True)
+    page_set = discover(root)
+    assert slugs(page_set) == ["river-source"]
+    assert skipped_count_of(page_set) == 1
+    assert any("entities" in str(p) for p in skipped_of(page_set))
 
 
-def test_symlinked_page_folder_not_discovered(tmp_path: Path) -> None:
-    wiki = tmp_path / "wiki"
-    wiki.mkdir()
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "leaked.md").write_text(make_page("Leaked", "sources"), encoding="utf-8")
-    (wiki / "sources").symlink_to(outside)
-    pages = discover_pages(wiki)
-    paths = [p for p, _ in pages]
-    assert all(p.name != "leaked.md" for p in paths)
-    assert not any(p.parent.name == "sources" for p in paths)
+def test_symlinked_page_is_not_counted_as_a_stray(tmp_path):
+    root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
+    outside = tmp_path / "outside.md"
+    outside.write_text("outside\n", encoding="utf-8")
+    os.symlink(outside, tmp_path / "wiki" / "sources" / "linked-page.md")
+    page_set = discover(root)
+    assert stray_counts_of(page_set) == (0, 0)
 
 
-def test_symlinked_subdirectory_not_read_by_search_or_lint(tmp_path: Path) -> None:
-    from brainstew.lint import lint
-    from brainstew.search import search
-
-    wiki = tmp_path / "wiki"
-    write_page(wiki, "sources", "real.md", make_page("Real", "sources"))
-    (wiki / "sources" / "good.md").write_text(make_page("Good", "sources"), encoding="utf-8")
-    (wiki / "index.md").write_text("# Wiki Index\n", encoding="utf-8")
-    (wiki / "log.md").write_text("# Wiki Log\n", encoding="utf-8")
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "leaked.md").write_text(make_page("Leaked", "sources"), encoding="utf-8")
-    (wiki / "sources" / "sub").symlink_to(outside)
-    assert search(wiki, "leaked") == []
-    assert search(wiki, "real") != []
-    issues = lint(wiki)
-    paths = [i.path for i in issues]
-    assert all("leaked.md" not in p for p in paths)
+# ---------------------------------------------------------------------
+# Link extraction (brief section 5.3, plan section 3.5 opening 3):
+# extract_links returns the [[slug]] links of a body as a tuple of
+# str, in document order, duplicates kept, with code fence and code
+# span text excluded, which is example text and not a link.
+# ---------------------------------------------------------------------
 
 
-def test_symlinked_non_page_dir_still_lints_clean(tmp_path: Path) -> None:
-    from brainstew.lint import lint
+def links(body):
+    from brainstew.pages import extract_links
 
-    wiki = tmp_path / "wiki"
-    write_page(wiki, "sources", "real.md", make_page("Real", "source", "See [[good]]."))
-    write_page(wiki, "sources", "good.md", make_page("Good", "source", "See [[thing]]."))
-    write_page(wiki, "entities", "thing.md", make_page("Thing", "entity", "See [[notion]]."))
-    write_page(wiki, "concepts", "notion.md", make_page("Notion", "concept", "See [[wrap]]."))
-    write_page(wiki, "synthesis", "wrap.md", make_page("Wrap", "synthesis", "See [[real]] and [[good]]."))
-    (wiki / "index.md").write_text(
-        "# Wiki Index\n\n"
-        "## Sources\n"
-        "- [[real]] - Real summary\n"
-        "- [[good]] - Good summary\n\n"
-        "## Entities\n"
-        "- [[thing]] - Thing summary\n\n"
-        "## Concepts\n"
-        "- [[notion]] - Notion summary\n\n"
-        "## Synthesis\n"
-        "- [[wrap]] - Wrap summary\n",
-        encoding="utf-8",
-    )
-    (wiki / "log.md").write_text("# Wiki Log\n", encoding="utf-8")
-    (tmp_path / "raw").mkdir(exist_ok=True)
-    (tmp_path / "raw" / "a.txt").write_text("content", encoding="utf-8")
-    assets = tmp_path / "assets"
-    assets.mkdir()
-    (assets / "pic.png").write_text("", encoding="utf-8")
-    (wiki / "sources" / "assets").symlink_to(assets)
-    assert lint(wiki) == []
+    return extract_links(body)
 
 
-def test_finding_f6_symlinked_category_dir_reported(tmp_path: Path) -> None:
-    from brainstew.lint import lint
-
-    wiki = tmp_path / "wiki"
-    write_page(wiki, "sources", "real.md", make_page("Real", "sources"))
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "leaked.md").write_text(make_page("Leaked", "concepts"), encoding="utf-8")
-    (wiki / "concepts").symlink_to(outside)
-    (wiki / "index.md").write_text("# Wiki Index\n", encoding="utf-8")
-    (wiki / "log.md").write_text("# Wiki Log\n", encoding="utf-8")
-    pages = discover_pages(wiki)
-    paths = [p for p, _ in pages]
-    assert wiki / "concepts" in paths
-    assert all(p.name != "leaked.md" for p in paths)
-    issues = lint(wiki)
-    assert any("concepts" in i.message for i in issues)
+def test_extract_links_returns_links_in_document_order():
+    body = "See [[river-source]] first, then [[ferry-entity]].\n"
+    assert links(body) == ("river-source", "ferry-entity")
 
 
-def test_unreadable_page_reports_path_with_none(tmp_path: Path, monkeypatch) -> None:
-    from pathlib import Path as _P
-
-    wiki = tmp_path / "wiki"
-    write_page(wiki, "sources", "bad.md", make_page("Bad", "sources"))
-    (wiki / "sources" / "good.md").write_text(make_page("Good", "sources"), encoding="utf-8")
-
-    def boom(self, *args, **kwargs):
-        raise OSError("permission denied")
-
-    monkeypatch.setattr(_P, "read_text", boom)
-    pages = discover_pages(wiki)
-    result = dict(pages)
-    assert result[wiki / "sources" / "bad.md"] is None
-    assert result[wiki / "sources" / "good.md"] is None
+def test_extract_links_keeps_duplicate_links():
+    body = "[[river-source]] and [[ferry-entity]] and [[river-source]] again.\n"
+    assert links(body) == ("river-source", "ferry-entity", "river-source")
 
 
-def test_finding_f18_docstrings_describe_unreadable_file_behavior() -> None:
-    from brainstew.pages import iter_page_files, load_page
-
-    iter_doc = (iter_page_files.__doc__ or "").lower()
-    assert "readable" not in iter_doc or "unreadable" in iter_doc
-    load_doc = (load_page.__doc__ or "").lower()
-    assert "frontmatter is invalid" in load_doc
-    assert "unreadable" in load_doc
+def test_extract_links_accepts_the_slug_form():
+    body = "[[a]] [[a1]] [[x-2-y]] [[river-source]]\n"
+    assert links(body) == ("a", "a1", "x-2-y", "river-source")
 
 
-def test_finding_f24_inaccessible_wiki_dir_reported_cleanly(tmp_path) -> None:
-    wiki = tmp_path / "wiki"
-    write_page(wiki, "sources", "real.md", make_page("Real", "sources"))
-    wiki.chmod(0o000)
-    try:
-        pages = discover_pages(wiki)
-    finally:
-        wiki.chmod(0o755)
-    paths = [p for p, _ in pages]
-    assert wiki / "sources" in paths
-    assert all(p is None for _, p in pages)
+def test_extract_links_finds_no_link_in_plain_text():
+    assert links("No links stand in this body.\n") == ()
 
 
-def test_finding_f28_oversized_page_rejected(tmp_path, monkeypatch) -> None:
-    import brainstew.pages as pages_mod
-    from brainstew.pages import load_page
-
-    wiki = tmp_path / "wiki"
-    write_page(wiki, "sources", "big.md", make_page("Big", "sources", "x" * 500))
-    (wiki / "sources" / "small.md").write_text(make_page("Small", "sources"), encoding="utf-8")
-    monkeypatch.setattr(pages_mod, "MAX_PAGE_BYTES", 200)
-
-    big_path = wiki / "sources" / "big.md"
-    assert load_page(big_path) == (big_path, None)
-    small = load_page(wiki / "sources" / "small.md")
-    assert small[1] is not None
-
-    pages = dict(discover_pages(wiki))
-    assert pages[big_path] is None
-    assert pages[wiki / "sources" / "small.md"] is not None
-
-    load_doc = (pages_mod.load_page.__doc__ or "").lower()
-    assert "max_page_bytes" in load_doc
+def test_extract_links_ignores_markdown_links_and_image_syntax():
+    body = "A [River](river-source) link and a ![Ferry](ferry.png) image.\n"
+    assert links(body) == ()
 
 
-def test_readable_page_loads_normally(tmp_path) -> None:
-    wiki = tmp_path / "wiki"
-    write_page(wiki, "sources", "fine.md", make_page("Fine", "sources"))
-    pages = discover_pages(wiki)
-    assert len(pages) == 1
-    path, page = pages[0]
-    assert page is not None
-    assert path == wiki / "sources" / "fine.md"
-    assert page.slug == "fine"
+def test_extract_links_excludes_code_span_text():
+    body = "The form `[[code-span-slug]]` is an example; [[river-source]] is a link.\n"
+    assert links(body) == ("river-source",)
+
+
+def test_extract_links_excludes_fenced_code_block_text():
+    body = "Before.\n```\n[[fenced-slug]]\n```\nAfter [[river-source]].\n"
+    assert links(body) == ("river-source",)
+
+
+def test_extract_links_excludes_a_fenced_block_with_a_language_marker():
+    body = "```markdown\n[[fenced-slug]]\n```\n[[river-source]]\n"
+    assert links(body) == ("river-source",)
+
+
+def test_extract_links_unterminated_bracket_pair_is_plain_text():
+    assert links("An [[open pair with no closing brackets\n") == ()
+
+
+def test_extract_links_target_with_whitespace_is_not_a_link():
+    body = "[[river source]] is not a link; [[river-source]] is.\n"
+    assert links(body) == ("river-source",)
+
+
+def test_extract_links_empty_target_is_not_a_link():
+    body = "An [[]] pair is not a link; [[river-source]] is.\n"
+    assert links(body) == ("river-source",)
+
+
+def test_extract_links_scheme_target_is_not_a_wiki_link():
+    assert links("See [[https://example.com/river-source]] here.\n") == ()
+
+
+def test_extract_links_fragment_target_is_not_a_wiki_link():
+    assert links("See [[#crossing]] here.\n") == ()
+
+
+def test_extract_links_absolute_path_target_is_not_a_wiki_link():
+    assert links("See [[/wiki/river-source]] here.\n") == ()
+
+
+def test_extract_links_relative_path_target_is_not_a_wiki_link():
+    body = "See [[folder/river-source]] and [[../river-source]] here.\n"
+    assert links(body) == ()
+
+
+# ---------------------------------------------------------------------
+# Root resolution (opening 21 and section 3.3): the Refused variant
+# for symlink cases at or below the root, the MissingTying variant
+# for a missing tying file, and no refusal for an ancestor symlink.
+# ---------------------------------------------------------------------
+
+
+def resolve(root):
+    from brainstew.pages import resolve_root
+
+    return resolve_root(root)
+
+
+def test_resolve_root_accepts_a_plain_wiki(tmp_path):
+    root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
+    result = resolve(root)
+    assert type(result).__name__ == "Resolved"
+
+
+def test_resolve_root_refuses_a_symlinked_root(tmp_path):
+    real = tmp_path / "real"
+    make_wiki(real, pages=(("sources", "river-source"),))
+    link = tmp_path / "link"
+    os.symlink(real, link, target_is_directory=True)
+    result = resolve(link)
+    assert type(result).__name__ == "Refused"
+
+
+def test_resolve_root_refuses_a_symlinked_wiki_directory(tmp_path):
+    root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
+    real_wiki = tmp_path / "real-wiki"
+    (tmp_path / "wiki").rename(real_wiki)
+    os.symlink(real_wiki, tmp_path / "wiki", target_is_directory=True)
+    result = resolve(root)
+    assert type(result).__name__ == "Refused"
+
+
+def test_resolve_root_refuses_a_symlinked_index_file(tmp_path):
+    root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
+    outside = tmp_path / "outside-index.md"
+    outside.write_text("# Test Wiki\n", encoding="utf-8")
+    (tmp_path / "wiki" / "index.md").unlink()
+    os.symlink(outside, tmp_path / "wiki" / "index.md")
+    result = resolve(root)
+    assert type(result).__name__ == "Refused"
+
+
+def test_resolve_root_refuses_a_symlinked_log_file(tmp_path):
+    root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
+    outside = tmp_path / "outside-log.md"
+    outside.write_text("", encoding="utf-8")
+    (tmp_path / "wiki" / "log.md").unlink()
+    os.symlink(outside, tmp_path / "wiki" / "log.md")
+    result = resolve(root)
+    assert type(result).__name__ == "Refused"
+
+
+def test_resolve_root_refuses_where_there_is_no_wiki_directory(tmp_path):
+    result = resolve(tmp_path)
+    assert type(result).__name__ == "Refused"
+
+
+def test_resolve_root_reports_a_missing_tying_file_as_missing_tying(tmp_path):
+    root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
+    (tmp_path / "wiki" / "log.md").unlink()
+    result = resolve(root)
+    assert type(result).__name__ == "MissingTying"
+    held = fields_of(result)
+    assert any("log.md" in str(v) for v in held.values())
+
+
+def test_resolve_root_reports_a_missing_index_file_as_missing_tying(tmp_path):
+    root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
+    (tmp_path / "wiki" / "index.md").unlink()
+    result = resolve(root)
+    assert type(result).__name__ == "MissingTying"
+    held = fields_of(result)
+    assert any("index.md" in str(v) for v in held.values())
+
+
+def test_resolve_root_does_not_refuse_for_a_symlinked_ancestor(tmp_path):
+    real_parent = tmp_path / "real-parent"
+    real_parent.mkdir()
+    root = make_wiki(real_parent / "kit", pages=(("sources", "river-source"),))
+    link_parent = tmp_path / "link-parent"
+    os.symlink(real_parent, link_parent, target_is_directory=True)
+    result = resolve(link_parent / "kit")
+    assert type(result).__name__ == "Resolved"
