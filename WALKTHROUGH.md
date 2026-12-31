@@ -57,7 +57,7 @@ The governing text is the lint workflow in `.agents/skills/wiki-lint/SKILL.md`, 
 python3 -m brainstew lint --strict --root .
 ```
 
-On the shipped example this run stands at exit 0. Its report header names the root and the command, its counts stand at 0 errors and 0 warnings, and its coverage total stands at 28 of 28 claims cited. Read the log back with:
+On the shipped example this run stands at exit 0. When a lint run does report findings, each finding line carries a check code, and the README section named Check codes lists every code the tool can print and what each one means. Its report header names the root and the command, its counts stand at 0 errors and 0 warnings, and its coverage total stands at 28 of 28 claims cited. Read the log back with:
 
 ```sh
 python3 -m brainstew log -n 3 --root .

@@ -260,6 +260,7 @@ class Parsed:
 @dataclasses.dataclass(frozen=True)
 class Faulted:
     findings: tuple[Finding, ...]
+    declared_type: str | None = None
 
 
 FrontmatterResult = Parsed | Faulted
@@ -508,7 +509,13 @@ def parse_frontmatter(text: object) -> FrontmatterResult:
     later, day = _later_checks(collected, quoted_marks, seen_keys)
     problems.extend(later)
     if problems:
-        return Faulted(tuple(problems))
+        kind_value = collected.get("type")
+        declared = (
+            kind_value
+            if isinstance(kind_value, str) and kind_value in PAGE_TYPE_VALUES
+            else None
+        )
+        return Faulted(tuple(problems), declared_type=declared)
     title_value = collected["title"]
     type_value = collected["type"]
     summary_value = collected["summary"]

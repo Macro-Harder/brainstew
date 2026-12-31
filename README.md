@@ -63,7 +63,33 @@ wiki log -n 5 --op ingest --root .
 
 Entries come back in file order, newest last. The `--op` option filters to one operation: `ingest`, `query`, or `lint`. A value of `-n 0` returns the header only.
 
-Exit codes are the same across the three commands. Exit 0 means the run completed. Exit 1 means the run completed and found a fault to report, or an internal failure stopped it. Exit 2 means a usage fault or a refused root, such as a root reached through a symlink.
+Exit codes follow one table for the three commands. Exit 0 means success: lint found no errors, search returned at least one hit, or log returned its entries or a valid empty result under the filter. A log filter that matches no entries is a valid empty result and stands at exit 0. Exit 1 means a command specific failure: lint found one or more errors, search found no hits, or the log file could not be read as log entries. A search with no hits stands at exit 1 under this table. It is not a fault in the wiki and it is not an internal failure. Exit 1 also covers an unexpected internal failure, which prints one error line and no traceback. Exit 2 means a usage fault or a refused root, such as a root reached through a symlink.
+
+
+## Check codes
+
+Lint findings carry one of these codes. The list below is the full set the tool can print, in the order the lint report groups them.
+
+- `FM01`: a required frontmatter field is missing.
+- `FM02`: a frontmatter field value is not valid, including a sources entry or raw path in the wrong form, and a page that cannot be read.
+- `TY01`: the page type does not match the folder the page stands in.
+- `DU01`: two pages share one slug, compared without regard to letter case.
+- `SY01`: a symlinked page file or page folder was skipped in discovery. This code is a warning.
+- `LK01`: a double bracket link names a slug that no page carries.
+- `OR01`: no other page links to this page, and it is not listed as a source page for a raw file. This code is a warning.
+- `IX01`: the index does not list every page exactly once under its type heading. The same code covers a missing index file, a missing index title line, and a disagreement between the index title line and the schema title line.
+- `IX02`: an index entry names a slug that no page carries.
+- `IX03`: the index headings do not stand in the stated order.
+- `LG01`: a log heading does not match the log heading form. In a lint report the same code covers a missing log file.
+- `LG02`: a log entry date is not a real calendar date.
+- `LG03`: a page stands in the page set and in the index, and no log entry body names it by its slug or by its file path.
+- `SR01`: a sources entry resolves to nothing, or a page names itself as its own source.
+- `SL01`: a page file name is not a lawful slug, in lower case letters, digits, and hyphens.
+- `AS01`: an as of stamp in a page body carries a date that is not a real calendar date.
+- `SD01`: the summary in the index entry differs from the summary in the page frontmatter.
+- `LO01`: a log entry date is earlier than the date of the entry before it.
+- `DP01`: the same slug is linked more than once within one section of one page body. This code is a warning.
+- `CV01`: a page carries a claim with no citation, as the citation coverage figure reports. This code is a warning.
 
 ## Named commands
 

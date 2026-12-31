@@ -83,6 +83,8 @@ class RefusalReason(enum.Enum):
     SymlinkedIndexFile = "symlinked index file"
     SymlinkedLogFile = "symlinked log file"
     NoWikiDirectory = "no wiki directory"
+    IndexFileNotRegular = "index file is not a regular file"
+    LogFileNotRegular = "log file is not a regular file"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -136,6 +138,7 @@ class FaultedPage:
     slug: str
     path: str
     page_type: PageType
+    declared_type: PageType | None
     read_state: ReadState
 
 
@@ -353,8 +356,12 @@ def resolve_root(path: pathlib.Path) -> RootResult:
     if os.path.islink(log_file):
         return Refused(root=root_text, reason=RefusalReason.SymlinkedLogFile)
     if not index_file.is_file():
+        if index_file.exists():
+            return Refused(root=root_text, reason=RefusalReason.IndexFileNotRegular)
         return MissingTying(root=root_text, missing=str(index_file))
     if not log_file.is_file():
+        if log_file.exists():
+            return Refused(root=root_text, reason=RefusalReason.LogFileNotRegular)
         return MissingTying(root=root_text, missing=str(log_file))
     return Resolved(root=root_text)
 
@@ -432,6 +439,7 @@ def discover_pages(root: pathlib.Path) -> PageSet:
                             slug=slug,
                             path=str(entry),
                             page_type=folder_type,
+                            declared_type=None,
                             read_state=Unreadable(
                                 reason="the page file is not a regular file"
                             ),
@@ -448,6 +456,7 @@ def discover_pages(root: pathlib.Path) -> PageSet:
                             slug=slug,
                             path=str(entry),
                             page_type=folder_type,
+                            declared_type=None,
                             read_state=Unreadable(
                                 reason="the page file could not be stated: " + str(exc)
                             ),
@@ -460,6 +469,7 @@ def discover_pages(root: pathlib.Path) -> PageSet:
                             slug=slug,
                             path=str(entry),
                             page_type=folder_type,
+                            declared_type=None,
                             read_state=Oversize(size=size),
                         )
                     )
@@ -472,6 +482,7 @@ def discover_pages(root: pathlib.Path) -> PageSet:
                             slug=slug,
                             path=str(entry),
                             page_type=folder_type,
+                            declared_type=None,
                             read_state=Unreadable(
                                 reason="the page file could not be read: " + str(exc)
                             ),
@@ -484,6 +495,7 @@ def discover_pages(root: pathlib.Path) -> PageSet:
                             slug=slug,
                             path=str(entry),
                             page_type=folder_type,
+                            declared_type=None,
                             read_state=Oversize(size=len(data)),
                         )
                     )
@@ -496,6 +508,7 @@ def discover_pages(root: pathlib.Path) -> PageSet:
                             slug=slug,
                             path=str(entry),
                             page_type=folder_type,
+                            declared_type=None,
                             read_state=Unreadable(
                                 reason="the page file is not valid UTF-8: " + str(exc)
                             ),
@@ -509,6 +522,11 @@ def discover_pages(root: pathlib.Path) -> PageSet:
                             slug=slug,
                             path=str(entry),
                             page_type=folder_type,
+                            declared_type=(
+                                TYPE_BY_VALUE[result.declared_type]
+                                if result.declared_type is not None
+                                else None
+                            ),
                             read_state=FrontmatterFaulted(findings=result.findings),
                         )
                     )

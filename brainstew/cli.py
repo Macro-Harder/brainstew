@@ -326,6 +326,20 @@ def _fault(root: str, command_name: str, detail: str) -> _UsageFault:
     return _UsageFault(escape_value(line))
 
 
+def _check_repeated(seen: set[str], name: str, root: str, command_name: str) -> None:
+    """Refuse a valued option given more than once (F16-13).
+
+    A repeated valued option in one parse stands refused with
+    a usage fault, rather than silently taking the last value.
+    The --root standing in both positions is not a repetition:
+    the first pass and the main parse are separate parses, and
+    the value after the subcommand wins as the help text states.
+    """
+    if name in seen:
+        raise _fault(root, command_name, f"{name} given more than once")
+    seen.add(name)
+
+
 def _stat_snapshot(root: pathlib.Path) -> dict[str, tuple[int, int]]:
     """Record size and mtime of every file under root (brief 11)."""
     snapshot: dict[str, tuple[int, int]] = {}
@@ -375,15 +389,22 @@ def _pre_parse(
     the subcommand is read by the main parse, and wins.
     """
     pre_root = None
+    seen: set[str] = set()
     index = 0
     while index < len(argv):
         token = argv[index]
         if token in _COMMAND_NAMES:
             return pre_root, token, list(argv[index + 1 :])
         if token == "--root" or token.startswith("--root="):
+            _check_repeated(seen, "--root", ".", "wiki")
             pre_root, index = _take_root(argv, index, ".", "wiki")
             continue
-        raise _fault(".", "wiki", f"unexpected argument {_bounded(token)}")
+        raise _fault(
+            ".",
+            "wiki",
+            f"unknown command {_bounded(token)}; "
+            "the available commands are lint, search, log",
+        )
     return pre_root, None, []
 
 
@@ -392,10 +413,12 @@ def _parse_log(root: str, tokens: list[str]) -> _LogRequest:
     count = 10
     op = None
     op_name = "all"
+    seen: set[str] = set()
     index = 0
     while index < len(tokens):
         token = tokens[index]
         if token == "--root" or token.startswith("--root="):
+            _check_repeated(seen, "--root", root, "log")
             root, index = _take_root(tokens, index, root, "log")
             continue
         if (
@@ -403,6 +426,7 @@ def _parse_log(root: str, tokens: list[str]) -> _LogRequest:
             or token.startswith("-n=")
             or (token.startswith("-n") and len(token) > 2)
         ):
+            _check_repeated(seen, "-n", root, "log")
             if token == "-n":
                 if index + 1 >= len(tokens):
                     raise _fault(root, "log", "-n value is missing")
@@ -430,6 +454,7 @@ def _parse_log(root: str, tokens: list[str]) -> _LogRequest:
                 )
             continue
         if token == "--op" or token.startswith("--op="):
+            _check_repeated(seen, "--op", root, "log")
             if token == "--op":
                 if index + 1 >= len(tokens):
                     raise _fault(root, "log", "--op value is missing")
@@ -454,10 +479,12 @@ def _parse_log(root: str, tokens: list[str]) -> _LogRequest:
 def _parse_lint(root: str, tokens: list[str]) -> _LintRequest:
     """Main parse for the lint path: --strict, and a second --root."""
     strict = False
+    seen: set[str] = set()
     index = 0
     while index < len(tokens):
         token = tokens[index]
         if token == "--root" or token.startswith("--root="):
+            _check_repeated(seen, "--root", root, "lint")
             root, index = _take_root(tokens, index, root, "lint")
             continue
         if token == "--strict":
@@ -472,13 +499,16 @@ def _parse_search(root: str, tokens: list[str]) -> _SearchRequest:
     """Main parse for search: one query, --limit, a second --root."""
     query = None
     limit = 10
+    seen: set[str] = set()
     index = 0
     while index < len(tokens):
         token = tokens[index]
         if token == "--root" or token.startswith("--root="):
+            _check_repeated(seen, "--root", root, "search")
             root, index = _take_root(tokens, index, root, "search")
             continue
         if token == "--limit" or token.startswith("--limit="):
+            _check_repeated(seen, "--limit", root, "search")
             if token == "--limit":
                 if index + 1 >= len(tokens):
                     raise _fault(root, "search", "--limit value is missing")
@@ -677,7 +707,8 @@ def _print_lint_report(
     coverage = result.coverage
     for page_coverage in coverage.per_page:
         sys.stdout.write(
-            f"coverage: {page_coverage.cited} of {page_coverage.counted} claims cited\n"
+            f"coverage: {page_coverage.cited} of {page_coverage.counted} claims cited: "
+            f"{escape_value(page_coverage.slug)}\n"
         )
     sys.stdout.write(
         f"coverage total: {coverage.total_cited} of "
@@ -836,11 +867,14 @@ def _silence_stdout() -> None:
     os.dup2(devnull, descriptor)
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str] | None = None) -> int:
     """Entry point: parse in two passes, dispatch, map the exit.
 
-    The signature stands as opening 3 fixes it: main takes the
-    argument list and returns an int. The flush of stdout
+    Main takes the argument list and returns an int. The list
+    stands optional so the installed console command, which
+    calls main with no argument, runs as the module form does:
+    with no list given, the process argument list stands in
+    (F16-03). The flush of stdout
     stands inside this wrapper so a closed stdout surfaces
     here, as a BrokenPipeError, and is closed over in the form
     of R15-12: the descriptor is silenced, no exception report
@@ -850,7 +884,7 @@ def main(argv: list[str]) -> int:
     """
     code = ExitCode.Failure.value
     try:
-        code = _main(argv)
+        code = _main(list(sys.argv[1:]) if argv is None else argv)
         sys.stdout.flush()
     except BrokenPipeError:
         _silence_stdout()
@@ -870,7 +904,8 @@ def _main(argv: list[str]) -> int:
         return ExitCode.Usage.value
     if command_name is None:
         sys.stderr.write(
-            f"error: {escape_value(pre_root or '.')}: wiki: usage: no command given\n"
+            f"error: {escape_value(pre_root or '.')}: wiki: usage: no command given; "
+            "the available commands are lint, search, log\n"
         )
         return ExitCode.Usage.value
     command = CliCommand(command_name)

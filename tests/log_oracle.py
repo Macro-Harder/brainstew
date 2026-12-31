@@ -1,5 +1,14 @@
 """Log grammar oracle, written from brief section 5.4 alone.
 
+Correction under DQ-PROP-01 (Step 16, item F16-02): date order is
+not a log grammar fault. Brief section 5.5 lists the log command
+failure cases without date order, brief section 5.7 assigns date
+order to LO01 in lint, and plan OP-8 states parse_log returns
+entries in file order and builds no finding for a date order
+fault. A log whose only fault is date order therefore classifies
+as valid here, its entries are read in file order, and LO01 in
+lint stands as the report of the same fault.
+
 States the log grammar directly, in an independent structure from any
 product parser. Command form: python3 tests/log_oracle.py [CASE ...]
 Each supplied case is a file path; the oracle prints one line per case
@@ -35,7 +44,6 @@ def classify(content):
         text = content
     lines = text.splitlines()
     seen_entry = False
-    last_date = None
     for line in lines:
         if line.strip() == "":
             continue
@@ -53,9 +61,6 @@ def classify(content):
             entry_date = _calendar_date(year, month, day)
             if entry_date is None:
                 return "invalid"
-            if last_date is not None and entry_date < last_date:
-                return "invalid"
-            last_date = entry_date
             seen_entry = True
             continue
         if not seen_entry:

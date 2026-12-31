@@ -656,6 +656,14 @@ def lg_oracle_entries(damaged):
 
 
 def lg_check_damaged(parse_log, floor):
+    # Correction under DQ-PROP-01 (Step 16, item F16-02): a damaged
+    # case whose only fault is date order, as the date order
+    # insertion mutation in lg_mutate_insertion makes, is valid for
+    # the log grammar parser under brief sections 5.5 and 5.7 and
+    # plan OP-8. The oracle classifies it as valid, this check
+    # parses it and compares its entries in file order through
+    # lg_oracle_entries, and it does not count toward the invalid
+    # floor. LO01 in lint stands as the report of the same fault.
     invalid_seen = 0
     attempts = 0
     for case, damaged in lg_damaged_pool():
@@ -715,6 +723,8 @@ def test_log_grammar_p1_valid_entries_floor():
 
 
 def test_log_grammar_p1_damaged_invalid_floor():
+    # Damaged floor under the brief classification stated in
+    # lg_check_damaged: date order alone is not grammar invalid.
     parse_log = load_log_parser()
     lg_check_damaged(parse_log, INVALID_FLOOR)
 
@@ -747,6 +757,8 @@ def test_log_grammar_p2_blank_lines_and_append_metamorphic():
 
 
 def test_log_grammar_p2_damaged_invalid_floor():
+    # Damaged floor under the brief classification stated in
+    # lg_check_damaged: date order alone is not grammar invalid.
     parse_log = load_log_parser()
     lg_check_damaged(parse_log, INVALID_FLOOR)
 

@@ -158,6 +158,7 @@ class LintResult:
 # Sentence segmentation (opening 11)
 # ----------------------------------------------------------------
 
+_RAW_TOKEN = re.compile(r"raw/[^\s\]]+")
 _HEADING_LINE = re.compile(r"^\s{0,3}#{1,6}(\s|$)")
 _ABBREVIATION_TAIL = re.compile(r"(?:^|\s)(?:[A-Za-z]\.\s*)+$")
 _TITLE_ABBREVIATION = re.compile(r"^[A-Z][a-z]{1,3}$")
@@ -301,12 +302,60 @@ def _normalize_summary(text: str) -> str:
     return " ".join(text.split())
 
 
+def _trailing_citation_cut(unit: str) -> int:
+    """The cut point where trailing after stop citations begin.
+
+    A citation that stands after the closing full stop, question
+    mark, or exclamation mark of a sentence, as the trailing text
+    of the unit, does not count for that sentence, in the citation
+    placement form the schema and the workflows teach. This helper
+    returns the index just past that sentence ending punctuation
+    where such a trailing citation stands alone after it, or the
+    length of the unit where no such trailing citation stands.
+    """
+    text = unit
+    cut_made = False
+    while True:
+        stripped = text.rstrip()
+        if stripped.endswith("]]"):
+            start = stripped.rfind("[[")
+            if start < 0:
+                return len(unit)
+            before = stripped[:start].rstrip()
+            if before and before[-1] in ".!?":
+                if before[-1] == "." and not _dot_ends_sentence(
+                    before, len(before) - 1
+                ):
+                    return len(unit)
+                text = before
+                cut_made = True
+                continue
+            return len(text) if cut_made else len(unit)
+        matched_raw = False
+        for token in _RAW_TOKEN.findall(stripped):
+            if stripped.endswith(token):
+                before = stripped[: -len(token)].rstrip()
+                if before and before[-1] in ".!?":
+                    if before[-1] == "." and not _dot_ends_sentence(
+                        before, len(before) - 1
+                    ):
+                        return len(unit)
+                    text = before
+                    matched_raw = True
+                    cut_made = True
+                break
+        if matched_raw:
+            continue
+        return len(text) if cut_made else len(unit)
+
+
 def _unit_is_cited(unit: str, page: PageRecord) -> bool:
-    for link in extract_links(unit):
+    citable = unit[: _trailing_citation_cut(unit)]
+    for link in extract_links(citable):
         if link.lower() != page.slug.lower():
             return True
     for source in page.sources:
-        if source.startswith("raw/") and source in unit:
+        if source.startswith("raw/") and source in citable:
             return True
     return False
 
@@ -443,6 +492,15 @@ def run_lint(
                     page,
                     CheckCode.FM02,
                     "page file could not be read as a page",
+                )
+            if page.declared_type is not None and (
+                page.declared_type is not page.page_type
+            ):
+                emit_page(
+                    page,
+                    CheckCode.TY01,
+                    f"page type {page.declared_type.value} does not match "
+                    f"its folder type {page.page_type.value}",
                 )
             if not is_slug(page.slug):
                 emit_page(
