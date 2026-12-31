@@ -1,113 +1,112 @@
-# brainstew
+# Brainstew
 
-brainstew is built for [AgenC](https://github.com/tetsuo-ai/agenc-core).
+Brainstew is a starter kit for a file based wiki that an agent maintains and a person reads. Source material stands in `raw/` and is read only. The maintained pages stand in `wiki/` as plain markdown files, with an index at `wiki/index.md` and an append only log at `wiki/log.md`. A schema file, `AGENTS.md`, states the page forms and the duties that keep the wiki consistent, and three workflow files under `.agents/skills/` state how the agent ingests a source, answers a question from the wiki, and fixes what lint reports.
 
-A starter kit for an AgenC-maintained markdown wiki.
+The kit also ships a small command line tool, in the Python package `brainstew`, with three read and check commands. The tool reports and searches. It never writes to the wiki. All writing is done by the agent, following the schema and the workflows.
 
-brainstew implements the LLM Wiki pattern: AgenC reads raw source material, distills it into a structured set of linked markdown pages, and keeps that wiki up to date as it works. The wiki becomes a persistent, searchable knowledge base that AgenC itself maintains over time, with an index and a log that record what was added and why.
+## What is in the kit
 
-> **Add-on:** [brainstew-threads](https://github.com/Macro-Harder/brainstew-threads) — thread wikis for brainstew, one wiki per agent/project, with a context tool that pulls only what matters. A DLC for brainstew, not a fork.
+- `AGENTS.md`: the schema, meaning the page forms, the shared duties, and the limit lines.
+- `.agents/skills/wiki-ingest/SKILL.md`: the ingest workflow.
+- `.agents/skills/wiki-query/SKILL.md`: the query workflow.
+- `.agents/skills/wiki-lint/SKILL.md`: the lint workflow.
+- `brainstew/`: the tool code, with the commands `lint`, `search`, and `log`.
+- `raw/` and `wiki/`: a worked example, the River Ferry Wiki, described below.
+- `WALKTHROUGH.md`: the worked example walked end to end, from raw source to filed answer.
+- `tests/`: the test suite for the tool.
+- `LICENSE`: the Apache License, Version 2.0.
 
-## Quickstart
+## Install
 
-```bash
-git clone https://github.com/Macro-Harder/brainstew
-cd brainstew
-python -m brainstew lint
-python -m brainstew search lens
-python -m brainstew log
+You need Python 3.10 or later and pip. From the kit root, run:
+
+```sh
+pip install -e .
 ```
 
-The repository ships with a small example wiki (about the Fresnel lens) so every command works out of the box on a fresh clone. After `pip install -e .` the `wiki` command works too, e.g. `wiki lint`.
+That one step installs the package and a console command named `wiki`. Every command can also be run in module form as `python3 -m brainstew`, with the same arguments. The two forms are used interchangeably below.
 
-To grow the wiki, drop a new file into `raw/` and ask AgenC to run the wiki-ingest skill on it.
+To run the tests, install pytest as well and run the primary test command from the kit root:
 
-## Using it with AgenC
-
-The project is designed for AgenC. For example, you can prompt:
-
-> Ingest raw/my-article.md using the wiki-ingest skill.
-
-AgenC reads AGENTS.md for the ground rules, runs the skill's workflow, and leaves the wiki lint-clean. The other two skills cover answering questions from the wiki (wiki-query) and repairing lint issues (wiki-lint).
-
-## How it works
-
-There are three layers:
-
-- `raw/` — immutable source material. Read only; AgenC never writes here.
-- `wiki/` — AgenC-owned knowledge base: source summaries, entity pages, concept pages, and synthesis pages, all connected with `[[slug]]` links.
-- `schema` — AGENTS.md and the `.agents/skills/*/SKILL.md` files that tell AgenC how to operate.
-
-Three operations drive the wiki:
-
-- **ingest** — read a raw file, create or update source/entity/concept pages, cite every claim, update the index, append to the log.
-- **query** — search the wiki, read relevant pages, produce a cited answer, and file durable results as synthesis pages.
-- **lint** — check the wiki for structural problems (missing frontmatter, broken links, orphans, index/log inconsistencies) and fix them.
-
-Two files tie it together: `wiki/index.md` lists every page with a one-line summary, and `wiki/log.md` is an append-only history of operations performed on the wiki.
-
-### Directory tree
-
-```
-raw/
-wiki/
-  sources/
-  entities/
-  concepts/
-  synthesis/
-    .gitkeep
-  index.md
-  log.md
+```sh
+pip install pytest
+python3 -m pytest tests/
 ```
 
-## CLI reference
+## Use the commands
 
-```
-usage: brainstew [-h] [--root ROOT] {lint,search,log} ...
+Each command takes a `--root` option naming the wiki root. The default root is the current directory. The option is accepted before or after the subcommand, and where it stands in both positions, the value after the subcommand wins. Every command output names the root it operated on.
 
-brainstew: tools for an LLM-maintained markdown wiki (search, lint, log).
+Check the wiki structure and citation presence:
 
-positional arguments:
-  {lint,search,log}
-    lint             check the wiki for issues
-    search           search wiki pages
-    log              show recent wiki log entries
-
-options:
-  -h, --help         show this help message and exit
-  --root ROOT        wiki root (default: current dir)
+```sh
+wiki lint --root .
+wiki lint --strict --root .
 ```
 
-```
-usage: brainstew lint [-h] [--strict]
+With `--strict`, warnings count as errors for the report counts and the exit code. The lint report gives a citation coverage figure per page and as a wiki total, then any findings grouped by check code, then a final count line. Lint reports only. It fixes nothing.
 
-options:
-  -h, --help  show this help message and exit
-  --strict    warnings are errors
-```
+Search the pages:
 
-```
-usage: brainstew search [-h] [--limit LIMIT] query
-
-positional arguments:
-  query
-
-options:
-  -h, --help     show this help message and exit
-  --limit LIMIT
+```sh
+wiki search ferry --limit 10 --root .
 ```
 
-```
-usage: brainstew log [-h] [-n N] [--op {ingest,query,lint,edit}]
+A page matches when any query term matches, case insensitively, as a substring of its title, summary, tags, or body. Hits are scored, with title matches weighing most, and each hit line shows the page slug, its type, its score, its summary, and its updated date. `--limit 0` returns the header only, with the full matched page count in the header.
 
-options:
-  -h, --help            show this help message and exit
-  -n N
-  --op {ingest,query,lint,edit}
+Read the log:
+
+```sh
+wiki log -n 10 --root .
+wiki log -n 5 --op ingest --root .
 ```
 
-Exit codes: 0 on success, 1 for a command-specific failure (lint errors, no search hits), 2 for usage errors or a missing wiki directory.
+Entries come back in file order, newest last. The `--op` option filters to one operation: `ingest`, `query`, or `lint`. A value of `-n 0` returns the header only.
+
+Exit codes are the same across the three commands. Exit 0 means the run completed. Exit 1 means the run completed and found a fault to report, or an internal failure stopped it. Exit 2 means a usage fault or a refused root, such as a root reached through a symlink.
+
+## Named commands
+
+- Primary test command: `python3 -m pytest tests/`
+- First run: `python3 -m brainstew lint --strict --root .`
+- Reject run: `python3 -m brainstew lint --root no-such-wiki`
+
+The reject run names a root that does not stand, so it shows the refusal form: one error line on standard error and exit 2, with nothing on standard output.
+
+## Use the workflows
+
+Give the kit to an agent that reads `AGENTS.md` and the workflow files, and name the operation you want:
+
+- To add a source, place the file in `raw/` and ask for an ingest of that file, following `.agents/skills/wiki-ingest/SKILL.md`.
+- To ask a question, put the question to the agent, following `.agents/skills/wiki-query/SKILL.md`. An answer that is durable, fully cited, and likely to be asked again is filed as a synthesis page. Any other answer is given without filing, and nothing is written.
+- To check and repair the wiki, ask for a lint pass, following `.agents/skills/wiki-lint/SKILL.md`.
+
+`WALKTHROUGH.md` shows all three operations on the shipped example, with the exact commands and files at each stage.
+
+## The shipped example
+
+The example wiki is the River Ferry Wiki. Its raw source is `raw/river-ferry.txt`. Its pages are `river-ferry` (a source page), `river-ferry-entity` (an entity page), `crossing-schedule` (a concept page), and `river-ferry-overview` (a worked synthesis page). Every shipped example page carries the tag `example`.
+
+### Removing the example pages
+
+To start your own wiki from this kit, remove the example pages in a sitting under the lint workflow, in this order:
+
+1. Update or remove every link, sources entry, and Evidence listing that names a removed page. The four pages to remove are `river-ferry`, `river-ferry-entity`, `crossing-schedule`, and `river-ferry-overview`.
+2. Delete the four page files: `wiki/sources/river-ferry.md`, `wiki/entities/river-ferry-entity.md`, `wiki/concepts/crossing-schedule.md`, and `wiki/synthesis/river-ferry-overview.md`.
+3. Update `wiki/index.md` to remove each removed page entry.
+4. Append an entry to `wiki/log.md` recording the removal.
+5. Run strict lint, `wiki lint --strict --root .`, and finish only when it stands clean.
+
+The raw source `raw/river-ferry.txt` stays when the pages are removed. Raw material with no page accounting for it is the starting state the kit exists to work on.
+
+## Limits
+
+- Lint proves structure and citation presence only, never citation support or claim truth. The citation coverage figure measures citation presence in counted body text only. It does not judge support, and it does not cover headings, code, or blockquote lines.
+- No tool in this version detects a change in a file under `raw/`. Lint stays clean over a stale or swapped raw copy, and a reviewer comparing hashes is what catches it in practice.
+- The root confirmation duty compares two identifiers only. It does not detect a wrong wiki, and no command output claims that it does.
 
 ## License
 
-Apache License 2.0 — see [LICENSE](LICENSE).
+Licensed under the Apache License, Version 2.0. See the `LICENSE` file for the full text.
+
+Copyright 2026 J.P. Picard aka Macro-Harder

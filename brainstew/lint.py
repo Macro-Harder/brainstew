@@ -1,265 +1,684 @@
-"""Lint checks for the wiki."""
+"""Lint module for Brainstew.
 
-import argparse
-import datetime
-import posixpath
+Owns the check set of brief section 5.7 and nothing else,
+including sentence segmentation for the coverage figure (plan
+opening 11) and the summary normalization function used for the
+SD01 index comparison. It consumes a page set, an index parse,
+and a log parse, and returns finding records and the citation
+coverage figure. It fixes nothing: the command reports only.
+
+The Finding family (CheckCode, Severity, PageLocation,
+WikiLocation, Finding) stands in one home only, in
+brainstew/frontmatter.py, which holds the full twenty code set
+and types the finding location as the PageLocation or
+WikiLocation union. That route stands recorded by
+brainstew-build-04 in records/STEP-14-build-04.md as the build
+team decision on the Lead Engineer red flag RF-1. This module
+imports the family and lands no copy of it, and
+brainstew/log.py imports the same family, so a finding crosses
+from the frontmatter reader or the log parser into this module
+unchanged in type. Plan section 3.2 names the Finding record
+under this module; the recorded route supersedes that naming,
+because a lint home would make the frontmatter module depend
+on the lint module and stand the dependency on its head.
+
+The log checks LG01, LG02, LG03, and LO01 consume the one log
+parser of brainstew/log.py through the LogResult value this
+module is handed (opening 9); no second log grammar stands
+here. The reading of the date order fault stands as this seat
+recorded it in its first sitting: the parser reports a date
+order fault as an LG02 finding whose fault text states that
+the entry date is earlier than the date of the entry before
+it, and this module turns that stated fault into its LO01
+finding. LG01 findings, and LG02 findings of any other stated
+fault, pass through under their own codes.
+"""
+
+import dataclasses
+import enum
+import pathlib
 import re
-import sys
-from collections import Counter
-from dataclasses import dataclass
-from pathlib import Path
 
-from brainstew.frontmatter import FrontmatterError, parse_frontmatter
-from brainstew.pages import LINK_RE, PAGE_DIRS, discover_pages
+from brainstew.frontmatter import (
+    CheckCode,
+    Finding,
+    PageLocation,
+    Severity,
+    WikiLocation,
+    is_slug,
+)
+from brainstew.log import Malformed, Parsed
+from brainstew.pages import (
+    FaultedPage,
+    FrontmatterFaulted,
+    IndexSection,
+    Oversize,
+    PageRecord,
+    Unreadable,
+    extract_links,
+)
 
-REQUIRED = ("title", "type", "summary", "sources", "updated")
-FOLDER_OF = {"source": "sources", "entity": "entities", "concept": "concepts", "synthesis": "synthesis"}
-INDEX_HEADINGS = ("Sources", "Entities", "Concepts", "Synthesis")
-LOG_HEADING_RE = re.compile(r"## \[(\d{4}-\d{2}-\d{2})\] (ingest|query|lint|edit) \| \S")
-DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+CODE_ORDER = (
+    CheckCode.FM01, CheckCode.FM02, CheckCode.TY01, CheckCode.DU01,
+    CheckCode.SY01, CheckCode.LK01, CheckCode.OR01, CheckCode.IX01,
+    CheckCode.IX02, CheckCode.IX03, CheckCode.LG01, CheckCode.LG02,
+    CheckCode.LG03, CheckCode.SR01, CheckCode.SL01, CheckCode.AS01,
+    CheckCode.SD01, CheckCode.LO01, CheckCode.DP01, CheckCode.CV01,
+)
+_CODE_RANK = {code: rank for rank, code in enumerate(CODE_ORDER)}
+WARNING_CODES = frozenset(
+    (CheckCode.OR01, CheckCode.DP01, CheckCode.CV01, CheckCode.SY01)
+)
+_SECTION_BY_TYPE = {}
 
 
-@dataclass
-class Issue:
-    severity: str
-    code: str
-    path: str
-    message: str
+class LintMode(enum.Enum):
+    """The two lint modes of plan section 3.4 (opening 19)."""
+
+    Plain = "plain"
+    Strict = "strict"
 
 
-def _norm_posix(path: str) -> str:
-    """Normalize a documented source path with POSIX rules, on any platform."""
-    return posixpath.normpath(path.replace("\\", "/"))
+def effective_severity(severity: Severity, mode: LintMode) -> Severity:
+    """Return the effective severity of one severity under a mode.
+
+    This is the one strict promotion point of opening 19. It is
+    applied at counting, at exit mapping, and at rendering, and
+    no post pass rewrites a finding record: the stored severity
+    of every finding stands as it was built.
+    """
+    if mode is LintMode.Strict and severity is Severity.Warning:
+        return Severity.Error
+    return severity
 
 
-def _esc(text: str) -> str:
-    """Escape control characters so they cannot inject terminal escapes."""
-    out: list[str] = []
-    for ch in text:
-        if ord(ch) < 0x20 or 0x7f <= ord(ch) <= 0x9f:
-            out.append(ch.encode("unicode_escape").decode("ascii"))
+@dataclasses.dataclass(frozen=True)
+class PageCoverage:
+    """The coverage figure of one page: cited over counted."""
+
+    slug: str
+    cited: int
+    counted: int
+
+
+@dataclasses.dataclass(frozen=True)
+class Coverage:
+    """The coverage figure of plan section 3.3.
+
+    Holds one PageCoverage per page in discovery order, in the
+    per_page field, and the wiki total as the sums over the
+    pages counted, in the total_cited and total_counted fields.
+    The printed forms stand in opening 16: per page, coverage:
+    X of Y claims cited; as a total, coverage total: X of Y
+    claims cited; with the limit line and the scope line of
+    brief section 5.7 standing under the figure in the report.
+    """
+
+    per_page: tuple
+    total_cited: int
+    total_counted: int
+
+    @property
+    def total(self):
+        return (self.total_cited, self.total_counted)
+
+
+@dataclasses.dataclass(frozen=True)
+class LintResult:
+    """The one return value of run_lint (plan section 3.3)."""
+
+    findings: tuple
+    coverage: Coverage
+
+
+# ----------------------------------------------------------------
+# Sentence segmentation (opening 11)
+# ----------------------------------------------------------------
+
+_HEADING_LINE = re.compile(r"^\s{0,3}#{1,6}(\s|$)")
+_ABBREVIATION_TAIL = re.compile(r"(?:^|\s)(?:[A-Za-z]\.\s*)+$")
+_TITLE_ABBREVIATION = re.compile(r"^[A-Z][a-z]{1,3}$")
+
+
+def _strip_code_spans(line: str) -> str:
+    """Remove code span text from one line, as example text."""
+    out = []
+    index = 0
+    length = len(line)
+    while index < length:
+        if line[index] == "`":
+            run_end = index
+            while run_end < length and line[run_end] == "`":
+                run_end += 1
+            marker = line[index:run_end]
+            closing = line.find(marker, run_end)
+            if closing < 0:
+                out.append(line[index:])
+                return "".join(out)
+            index = closing + len(marker)
         else:
-            out.append(ch)
+            out.append(line[index])
+            index += 1
     return "".join(out)
 
 
-def _valid_date(value: str) -> bool:
-    if not DATE_RE.fullmatch(value):
+def _dot_ends_sentence(text: str, index: int) -> bool:
+    """Decide whether the full stop at text[index] ends a unit."""
+    if index > 0 and text[index - 1] == ".":
         return False
-    try:
-        datetime.date.fromisoformat(value)
-    except ValueError:
+    if index + 1 < len(text) and text[index + 1] == ".":
+        return False
+    if (
+        index > 0
+        and index + 1 < len(text)
+        and text[index - 1].isdigit()
+        and text[index + 1].isdigit()
+    ):
+        return False
+    if _ABBREVIATION_TAIL.search(text[: index + 1]):
+        return False
+    word_start = index
+    while word_start > 0 and text[word_start - 1].isalpha():
+        word_start -= 1
+    word = text[word_start:index]
+    rest = text[index + 1:]
+    if (
+        _TITLE_ABBREVIATION.match(word)
+        and rest.startswith(" ")
+        and len(rest) > 1
+        and rest[1].isupper()
+    ):
         return False
     return True
 
 
-def _check_page(page, issues: list[Issue]) -> None:
-    rel = f"wiki/{page.folder}/{page.slug}.md"
-    missing = [f for f in REQUIRED if f not in page.meta]
-    if missing:
-        issues.append(Issue("ERROR", "FM01", rel, f"missing fields: {', '.join(missing)}"))
-    title = page.meta.get("title")
-    if "title" in page.meta and (not isinstance(title, str) or not title.strip()):
-        issues.append(Issue("ERROR", "FM02", rel, "title must be a nonempty string"))
-    summary = page.meta.get("summary")
-    if "summary" in page.meta and (not isinstance(summary, str) or not summary.strip()):
-        issues.append(Issue("ERROR", "FM02", rel, "summary must be a nonempty string"))
-    page_type = page.meta.get("type")
-    if page_type is not None and not isinstance(page_type, str):
-        issues.append(Issue("ERROR", "FM02", rel, "type must be one of source|entity|concept|synthesis"))
-    elif isinstance(page_type, str) and page_type not in FOLDER_OF:
-        issues.append(Issue("ERROR", "FM02", rel, "type must be one of source|entity|concept|synthesis"))
-    elif isinstance(page_type, str) and FOLDER_OF[page_type] != page.folder:
-        issues.append(Issue("ERROR", "TY01", rel, f"type {page_type} in folder {page.folder}"))
-    sources = page.meta.get("sources")
-    if "sources" in page.meta and (not isinstance(sources, list) or not sources):
-        issues.append(Issue("ERROR", "FM02", rel, "sources must be a nonempty list of raw/ paths or source-page slugs"))
-    updated = page.meta.get("updated")
-    if "updated" in page.meta and (not isinstance(updated, str) or not _valid_date(updated)):
-        issues.append(Issue("ERROR", "FM02", rel, "updated must be a valid YYYY-MM-DD date"))
-    tags = page.meta.get("tags")
-    if "tags" in page.meta and (not isinstance(tags, list) or not all(isinstance(t, str) for t in tags)):
-        issues.append(Issue("ERROR", "FM02", rel, "tags must be a list of strings"))
+def _split_sentences(text: str) -> list:
+    units = []
+    start = 0
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char in ".!?":
+            if char == "." and not _dot_ends_sentence(text, index):
+                index += 1
+                continue
+            rest = text[index + 1:]
+            if rest.strip() == "":
+                units.append(text[start: index + 1].strip())
+                start = length
+                index = length
+                break
+            if rest[0] == " " and len(rest) > 1 and rest[1].isupper():
+                units.append(text[start: index + 1].strip())
+                start = index + 1
+                index = start
+                continue
+        index += 1
+    tail = text[start:].strip()
+    if tail:
+        units.append(tail)
+    return [unit for unit in units if unit]
 
 
-def _check_index(wiki: Path, pages, issues: list[Issue]) -> None:
-    index = wiki / "index.md"
-    if index.is_symlink():
-        issues.append(Issue("ERROR", "IX03", "wiki/index.md", "symlinked index.md"))
-        return
-    if not index.is_file():
-        issues.append(Issue("ERROR", "IX03", "wiki/index.md", "missing index.md"))
-        return
-    try:
-        text = index.read_text(encoding="utf-8")
-    except OSError as exc:
-        issues.append(Issue("ERROR", "FM02", "wiki/index.md", f"unreadable: {exc.strerror or exc}"))
-        return
-    except UnicodeDecodeError:
-        issues.append(Issue("ERROR", "FM02", "wiki/index.md", "invalid UTF-8"))
-        return
-    page_slugs = {p.slug for p in pages}
-    order: list[str] = []
-    bullets: dict[str, list[str]] = {}
-    heading: str | None = None
-    for line in text.splitlines():
-        if line.startswith("## "):
-            heading = line[3:].strip()
-            order.append(heading)
-            if heading not in bullets:
-                bullets[heading] = []
-        elif LINK_RE.search(line) and (heading is None or not line.startswith("- ")):
-            issues.append(Issue(
-                "ERROR", "IX02", "wiki/index.md",
-                f"non-bullet line contains a link: {line.strip()}",
-            ))
-        elif heading is not None and line.startswith("- "):
-            bullets[heading].extend(m.group(1) for m in LINK_RE.finditer(line))
-    if order != list(INDEX_HEADINGS):
-        issues.append(Issue(
-            "ERROR", "IX02", "wiki/index.md",
-            f"headings must be exactly {', '.join(INDEX_HEADINGS)} in that order",
-        ))
-    page_by_slug = {p.slug: p for p in pages if p is not None}
-    section_of = {p.slug: INDEX_HEADINGS[PAGE_DIRS.index(p.folder)] for p in pages if p is not None}
-    listed: Counter[str] = Counter()
-    for heading, slugs in bullets.items():
-        for slug in slugs:
-            listed[slug] += 1
-            if slug in page_by_slug:
-                page = page_by_slug[slug]
-                rel = f"wiki/{page.folder}/{page.slug}.md"
-                if heading != section_of[slug]:
-                    issues.append(Issue(
-                        "ERROR", "IX02", "wiki/index.md",
-                        f"[[{slug}]] listed under {heading}, belongs in {section_of[slug]}",
-                    ))
-    for slug, count in listed.items():
-        if slug not in page_slugs:
-            issues.append(Issue("ERROR", "IX02", "wiki/index.md", f"unknown slug: [[{slug}]]"))
-        elif count > 1:
-            issues.append(Issue("ERROR", "IX02", "wiki/index.md", f"listed {count} times: [[{slug}]]"))
-    for page in pages:
-        if page.slug not in listed:
-            issues.append(Issue("ERROR", "IX01", f"wiki/{page.folder}/{page.slug}.md", "not listed in index.md"))
+def split_claim_units(body: str) -> tuple:
+    """Split a page body into its claim units (opening 11).
 
+    The counted text is the body only, excluding headings, code
+    fences and code spans, and blockquote lines. A claim unit is
+    one sentence, whether the sentence stands in a paragraph or
+    in a bullet line. A text fragment carrying no sentence
+    ending punctuation stands as one unit, under the end of the
+    paragraph limb of the rule.
+    """
+    text = body.replace("\r\n", "\n").replace("\r", "\n")
+    units = []
+    paragraph = []
 
-def _check_log(wiki: Path, issues: list[Issue]) -> None:
-    log = wiki / "log.md"
-    if log.is_symlink():
-        issues.append(Issue("ERROR", "LG02", "wiki/log.md", "symlinked log.md"))
-        return
-    if not log.is_file():
-        issues.append(Issue("ERROR", "LG02", "wiki/log.md", "missing log.md"))
-        return
-    try:
-        text = log.read_text(encoding="utf-8")
-    except OSError as exc:
-        issues.append(Issue("ERROR", "LG02", "wiki/log.md", f"unreadable: {exc.strerror or exc}"))
-        return
-    except UnicodeDecodeError:
-        issues.append(Issue("ERROR", "FM02", "wiki/log.md", "invalid UTF-8"))
-        return
-    for line in text.splitlines():
-        if not line.startswith("## "):
+    def flush() -> None:
+        if paragraph:
+            joined = " ".join(part.strip() for part in paragraph if part.strip())
+            paragraph.clear()
+            if joined:
+                units.extend(_split_sentences(joined))
+
+    in_fence = False
+    for raw_line in text.split("\n"):
+        stripped = raw_line.lstrip()
+        if stripped.startswith("```"):
+            flush()
+            in_fence = not in_fence
             continue
-        m = LOG_HEADING_RE.match(line)
-        if m is None:
-            issues.append(Issue("ERROR", "LG01", "wiki/log.md", f"bad heading: {line}"))
-        elif not _valid_date(m.group(1)):
-            issues.append(Issue("ERROR", "LG01", "wiki/log.md", f"impossible date in heading: {line}"))
-
-
-def lint(wiki: Path) -> list[Issue]:
-    issues: list[Issue] = []
-    pages = []
-    for path, page in discover_pages(wiki):
-        if page is None:
-            if path.suffix == ".md" and path.parent.name in PAGE_DIRS:
-                rel = f"wiki/{path.parent.name}/{path.name}"
-            else:
-                rel = f"wiki/{path.relative_to(wiki)}"
-            if path.suffix == ".md":
-                try:
-                    text = path.read_text(encoding="utf-8")
-                except OSError as exc:
-                    issues.append(Issue("ERROR", "FM02", rel, f"unreadable: {exc.strerror or exc}"))
-                    continue
-                except UnicodeDecodeError:
-                    issues.append(Issue("ERROR", "FM02", rel, "invalid UTF-8"))
-                    continue
-                try:
-                    parse_frontmatter(text)
-                    message = "invalid frontmatter"
-                except FrontmatterError as exc:
-                    message = str(exc)
-                issues.append(Issue("ERROR", "FM02", rel, message))
-            else:
-                issues.append(Issue("ERROR", "FM02", rel, f"unreadable directory: {path.name}"))
+        if in_fence:
             continue
-        pages.append(page)
-        _check_page(page, issues)
+        if _HEADING_LINE.match(raw_line):
+            flush()
+            continue
+        if stripped.startswith(">"):
+            flush()
+            continue
+        if stripped == "":
+            flush()
+            continue
+        cleaned = _strip_code_spans(raw_line)
+        if stripped.startswith("- "):
+            flush()
+            paragraph.append(cleaned.lstrip()[2:])
+        else:
+            paragraph.append(cleaned)
+    flush()
+    return tuple(units)
 
-    source_slugs = {p.slug for p in pages if p.folder == "sources"}
-    slug_counts = Counter(p.slug.casefold() for p in pages)
-    slugs = {p.slug for p in pages}
+
+def _normalize_summary(text: str) -> str:
+    """The SD01 normalization of brief section 5.7.
+
+    Leading and trailing whitespace is stripped and every
+    internal run of whitespace collapses to a single space.
+    Comparison after this is exact and case sensitive.
+    """
+    return " ".join(text.split())
+
+
+def _unit_is_cited(unit: str, page: PageRecord) -> bool:
+    for link in extract_links(unit):
+        if link.lower() != page.slug.lower():
+            return True
+    for source in page.sources:
+        if source.startswith("raw/") and source in unit:
+            return True
+    return False
+
+
+# ----------------------------------------------------------------
+# The check set (brief section 5.7, and no other codes)
+# ----------------------------------------------------------------
+
+
+def run_lint(page_set, index, log, mode, schema_name: str) -> LintResult:
+    """Run the full lint check set over one loaded wiki.
+
+    page_set is the one PageSet of the run, index its IndexParse,
+    log its LogResult from the one log parser, mode a LintMode,
+    and schema_name the wiki name carried from the schema file
+    title line, which the IX01 name check compares against the
+    index title name. Returns a LintResult holding the findings
+    tuple, grouped by page in discovery order with the wiki
+    level group last and check code order inside a group
+    (opening 13), and the Coverage value. The mode is carried
+    for the caller's counting, exit mapping, and rendering
+    through effective_severity; the stored severity of every
+    finding stands unpromoted in the record (opening 19).
+    """
+    from brainstew.pages import PageType
+
+    _SECTION_BY_TYPE.update(
+        {
+            PageType.Source: IndexSection.Sources,
+            PageType.Entity: IndexSection.Entities,
+            PageType.Concept: IndexSection.Concepts,
+            PageType.Synthesis: IndexSection.Synthesis,
+        }
+    )
+    pages = list(page_set.pages)
+    page_group = {id(page): position for position, page in enumerate(pages)}
+    wiki_group = len(pages)
+    collected = []
+    sequence = [0]
+
+    def emit(group: int, code, severity, location, fault_text: str) -> None:
+        collected.append(
+            (
+                group,
+                _CODE_RANK[code],
+                sequence[0],
+                Finding(
+                    code=code,
+                    severity=severity,
+                    location=location,
+                    fault_text=fault_text,
+                ),
+            )
+        )
+        sequence[0] += 1
+
+    def emit_page(page, code, fault_text: str) -> None:
+        severity = (
+            Severity.Warning if code in WARNING_CODES else Severity.Error
+        )
+        emit(
+            page_group[id(page)],
+            code,
+            severity,
+            PageLocation(slug=page.slug),
+            fault_text,
+        )
+
+    all_slugs_lower = {page.slug.lower() for page in pages}
+    entries_by_slug = {}
+    for entry in index.entries:
+        entries_by_slug.setdefault(entry.slug.lower(), []).append(entry)
+
+    # Per page checks over the read pages, and the read fault
+    # findings of the faulted pages.
+    coverage_rows = []
     for page in pages:
-        rel = f"wiki/{page.folder}/{page.slug}.md"
-        if slug_counts[page.slug.casefold()] > 1:
-            issues.append(Issue("ERROR", "DU01", rel, f"duplicate slug: {page.slug}"))
-        sources = page.meta.get("sources")
-        if isinstance(sources, list):
-            for item in sources:
-                if not isinstance(item, str) or not (
-                    item in source_slugs
-                    or (
-                        item.startswith("raw/")
-                        and _norm_posix(item).startswith("raw/")
-                        and (wiki.parent / _norm_posix(item)).is_file()
+        if isinstance(page, FaultedPage):
+            state = page.read_state
+            if isinstance(state, FrontmatterFaulted):
+                for fault in state.findings:
+                    emit(
+                        page_group[id(page)],
+                        fault.code,
+                        fault.severity,
+                        PageLocation(slug=page.slug),
+                        fault.fault_text,
                     )
-                ):
-                    issues.append(Issue(
-                        "ERROR", "FM02", rel,
-                        f"sources entry must be a raw/ path or existing source-page slug: {item}",
-                    ))
-        for slug in page.links:
-            if slug not in slugs:
-                issues.append(Issue("ERROR", "LK01", rel, f"broken link: [[{slug}]]"))
-        if not any(
-            other is not page and slug == page.slug
-            for other in pages
-            for slug in other.links
+            elif isinstance(state, Oversize):
+                emit_page(
+                    page,
+                    CheckCode.FM02,
+                    "page file is %d bytes, over the 1000000 byte "
+                    "limit, and was not read as a page" % state.size,
+                )
+            elif isinstance(state, Unreadable):
+                emit_page(
+                    page,
+                    CheckCode.FM02,
+                    "page file could not be read: %s" % state.reason,
+                )
+            else:
+                emit_page(
+                    page,
+                    CheckCode.FM02,
+                    "page file could not be read as a page",
+                )
+            if not is_slug(page.slug):
+                emit_page(
+                    page,
+                    CheckCode.SL01,
+                    "page file stem %s is not a slug in the brief "
+                    "section 5.3 form" % page.slug,
+                )
+            coverage_rows.append(PageCoverage(slug=page.slug, cited=0, counted=0))
+            continue
+        if not isinstance(page, PageRecord):
+            continue
+        if not is_slug(page.slug):
+            emit_page(
+                page,
+                CheckCode.SL01,
+                "page file stem %s is not a slug in the brief "
+                "section 5.3 form, naming the file %s"
+                % (page.slug, page.path),
+            )
+            coverage_rows.append(PageCoverage(slug=page.slug, cited=0, counted=0))
+            continue
+        if page.page_type is not page.folder_type:
+            emit_page(
+                page,
+                CheckCode.TY01,
+                "page type %s does not match its folder type %s"
+                % (page.page_type.value, page.folder_type.value),
+            )
+        broken = []
+        for link in page.links:
+            if link.lower() not in all_slugs_lower and link not in broken:
+                broken.append(link)
+        for link in broken:
+            emit_page(
+                page,
+                CheckCode.LK01,
+                "body link [[%s]] names no page in the wiki" % link,
+            )
+        incoming = False
+        for other in pages:
+            if other is page or not isinstance(other, PageRecord):
+                continue
+            if page.slug.lower() in {link.lower() for link in other.links}:
+                incoming = True
+                break
+        if not incoming:
+            emit_page(
+                page,
+                CheckCode.OR01,
+                "no other page links to this page, and it is not "
+                "listed as a source page for a raw file",
+            )
+        root = pathlib.Path(page.path).parents[2]
+        for source in page.sources:
+            if source.startswith("raw/"):
+                if not (root / source).is_file():
+                    emit_page(
+                        page,
+                        CheckCode.SR01,
+                        "sources entry %s names no file standing "
+                        "under raw/" % source,
+                    )
+            elif source.lower() == page.slug.lower():
+                emit_page(
+                    page,
+                    CheckCode.SR01,
+                    "sources entry %s names the page itself, and a "
+                    "page is not a source for itself" % source,
+                )
+            elif source.lower() not in all_slugs_lower:
+                emit_page(
+                    page,
+                    CheckCode.SR01,
+                    "sources entry %s names no page in the wiki" % source,
+                )
+        for stamp_text in page.invalid_as_of_texts:
+            emit_page(
+                page,
+                CheckCode.AS01,
+                "as of stamp %s is not a real calendar date" % stamp_text,
+            )
+        seen_sections = {}
+        for link, section in zip(page.links, page.link_sections):
+            key = (section, link.lower())
+            seen_sections[key] = seen_sections.get(key, 0) + 1
+        reported = set()
+        for link, section in zip(page.links, page.link_sections):
+            key = (section, link.lower())
+            if seen_sections[key] > 1 and key not in reported:
+                reported.add(key)
+                emit_page(
+                    page,
+                    CheckCode.DP01,
+                    "slug %s is linked more than once within one "
+                    "section of this page body" % link,
+                )
+        own_entries = entries_by_slug.get(page.slug.lower(), [])
+        if own_entries:
+            entry = own_entries[0]
+            if _normalize_summary(entry.summary_text) != _normalize_summary(
+                page.summary
+            ):
+                emit_page(
+                    page,
+                    CheckCode.SD01,
+                    "index entry summary differs from the page "
+                    "summary after normalization",
+                )
+        units = split_claim_units(page.body)
+        cited = sum(1 for unit in units if _unit_is_cited(unit, page))
+        coverage_rows.append(
+            PageCoverage(slug=page.slug, cited=cited, counted=len(units))
+        )
+        if len(units) > cited:
+            emit_page(
+                page,
+                CheckCode.CV01,
+                "%d of %d claim units on this page carry no citation"
+                % (len(units) - cited, len(units)),
+            )
+
+    # Duplicate slugs, at wiki level (brief section 5.5 grouping).
+    by_lower = {}
+    for page in pages:
+        by_lower.setdefault(page.slug.lower(), []).append(page.slug)
+    for lowered, slugs in by_lower.items():
+        if len(slugs) > 1:
+            emit(
+                wiki_group,
+                CheckCode.DU01,
+                Severity.Error,
+                WikiLocation(),
+                "duplicate slug %s stands on %d pages, compared "
+                "case insensitively" % (lowered, len(slugs)),
+            )
+
+    # Skipped symlinked files and folders, as SY01 warnings.
+    for skipped_path in page_set.skipped:
+        emit(
+            wiki_group,
+            CheckCode.SY01,
+            Severity.Warning,
+            WikiLocation(),
+            "skipped symlinked page file or folder: %s" % skipped_path,
+        )
+
+    # Index checks.
+    if index.wiki_name == "":
+        emit(
+            wiki_group,
+            CheckCode.IX01,
+            Severity.Error,
+            WikiLocation(),
+            "the index title line is missing",
+        )
+    elif index.wiki_name != schema_name:
+        emit(
+            wiki_group,
+            CheckCode.IX01,
+            Severity.Error,
+            WikiLocation(),
+            "index name %s does not agree with the schema name %s"
+            % (index.wiki_name, schema_name),
+        )
+    for fault_line in index.faults:
+        emit(
+            wiki_group,
+            CheckCode.IX01,
+            Severity.Error,
+            WikiLocation(),
+            "index line stands in no known form: %s" % fault_line,
+        )
+    for page in pages:
+        if not is_slug(page.slug):
+            continue
+        own_entries = entries_by_slug.get(page.slug.lower(), [])
+        if not own_entries:
+            emit_page(
+                page,
+                CheckCode.IX01,
+                "page stands in the page set and is not listed "
+                "in the index",
+            )
+            continue
+        if len(own_entries) > 1:
+            emit_page(
+                page,
+                CheckCode.IX01,
+                "page is listed %d times in the index, not "
+                "exactly once" % len(own_entries),
+            )
+        expected_section = _SECTION_BY_TYPE.get(page.page_type)
+        if (
+            isinstance(page, PageRecord)
+            and expected_section is not None
+            and own_entries[0].section is not expected_section
         ):
-            issues.append(Issue("WARN", "OR01", rel, "orphan page"))
+            emit_page(
+                page,
+                CheckCode.IX01,
+                "page is listed under the index heading %s, not "
+                "under its type heading %s"
+                % (own_entries[0].section.value, expected_section.value),
+            )
+    for entry in index.entries:
+        if entry.slug.lower() not in all_slugs_lower:
+            emit(
+                wiki_group,
+                CheckCode.IX02,
+                Severity.Error,
+                WikiLocation(),
+                "index entry names the unknown slug %s" % entry.slug,
+            )
+    expected_headings = (
+        (2, "Sources"),
+        (2, "Entities"),
+        (2, "Concepts"),
+        (2, "Synthesis"),
+    )
+    if tuple(index.headings) != expected_headings:
+        emit(
+            wiki_group,
+            CheckCode.IX03,
+            Severity.Error,
+            WikiLocation(),
+            "index headings do not stand in the brief section "
+            "5.4 order: Sources, Entities, Concepts, Synthesis, "
+            "each a level two heading",
+        )
 
-    _check_index(wiki, pages, issues)
-    _check_log(wiki, issues)
+    # Log checks, consuming the one log parser result (opening 9).
+    if isinstance(log, Malformed):
+        for fault in log.findings:
+            if (
+                fault.code is CheckCode.LG02
+                and "earlier than the date of the entry before it"
+                in fault.fault_text
+            ):
+                emit(
+                    wiki_group,
+                    CheckCode.LO01,
+                    Severity.Error,
+                    WikiLocation(),
+                    fault.fault_text,
+                )
+            else:
+                emit(
+                    wiki_group,
+                    fault.code,
+                    fault.severity,
+                    fault.location,
+                    fault.fault_text,
+                )
+    elif isinstance(log, Parsed):
+        body_text = "\n".join(
+            line for entry in log.entries for line in entry.body_lines
+        )
+        for page in pages:
+            if not is_slug(page.slug):
+                continue
+            if page.slug.lower() not in entries_by_slug:
+                continue
+            named = (
+                re.search(
+                    r"(?<![A-Za-z0-9-])"
+                    + re.escape(page.slug)
+                    + r"(?![A-Za-z0-9-])",
+                    body_text,
+                    flags=re.IGNORECASE,
+                )
+                is not None
+                or page.path in body_text
+            )
+            if not named:
+                emit_page(
+                    page,
+                    CheckCode.LG03,
+                    "no log entry body names this page by its slug "
+                    "or by its file path",
+                )
 
-    issues.sort(key=lambda i: (i.path, i.code))
-    return issues
-
-
-def run(args: argparse.Namespace) -> int:
-    root = Path(args.root)
-    prefix = Path(root.anchor) if root.is_absolute() else Path()
-    for part in root.parts[1:] if root.is_absolute() else root.parts:
-        prefix = prefix / part
-        if prefix.is_symlink():
-            print(f"error: {_esc(str(prefix))} is a symlink; refusing to read", file=sys.stderr)
-            return 2
-    wiki = root / "wiki"
-    if wiki.is_symlink():
-        print(f"error: {_esc(str(wiki))} is a symlink; refusing to read", file=sys.stderr)
-        return 2
-    if not wiki.is_dir():
-        print(f"error: no wiki dir at {_esc(str(wiki))}", file=sys.stderr)
-        return 2
-    issues = lint(wiki)
-    if args.strict:
-        issues = [Issue("ERROR", i.code, i.path, i.message) for i in issues]
-    for issue in issues:
-        print(f"{issue.severity} {issue.code} {_esc(issue.path)}: {_esc(issue.message)}")
-    errors = sum(1 for i in issues if i.severity == "ERROR")
-    warnings = len(issues) - errors
-    print(f"lint: {errors} errors, {warnings} warnings")
-    return 0 if errors == 0 else 1
+    collected.sort(key=lambda item: (item[0], item[1], item[2]))
+    findings = tuple(item[3] for item in collected)
+    coverage = Coverage(
+        per_page=tuple(coverage_rows),
+        total_cited=sum(row.cited for row in coverage_rows),
+        total_counted=sum(row.counted for row in coverage_rows),
+    )
+    return LintResult(findings=findings, coverage=coverage)

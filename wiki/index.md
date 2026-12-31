@@ -1,14 +1,13 @@
-# Wiki Index
+# River Ferry Wiki
 
 ## Sources
-- [[fresnel-lens]] - The Fresnel lens used concentric prism rings to focus lighthouse light efficiently with far less glass.
+- [[river-ferry]] - The river ferry crosses between the north bank and the south bank.
 
 ## Entities
-- [[augustin-fresnel]] - French civil engineer who devised the stepped lighthouse lens in the early 1820s.
-- [[lighthouse]] - Coastal structure that emits focused light to guide ships and prevent wrecks.
+- [[river-ferry-entity]] - The Kingfisher is the boat that works the river ferry crossing.
 
 ## Concepts
-- [[fresnel-lens-optics]] - Optical system of concentric prismatic rings that focuses light using minimal glass.
-- [[lighthouse-illumination]] - Methods of producing and directing light from lighthouses to aid navigation.
+- [[crossing-schedule]] - Crossings run every half hour from the first morning crossing to the last evening crossing.
 
 ## Synthesis
+- [[river-ferry-overview]] - How the ferry boat, its schedule, and its two landings stand together.

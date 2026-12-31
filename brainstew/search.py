@@ -1,74 +1,125 @@
-"""Search the wiki pages."""
+"""Search module for Brainstew.
 
-import argparse
-import sys
-from pathlib import Path
+Owns term splitting, field texts, scoring, and sorting under
+brief sections 5.5 and 5.8 and plan section 3.5 openings 3, 12,
+and 18. It consumes one PageSet value and returns search hit
+records. It reads no disk of its own.
 
-from brainstew.pages import Page, discover_pages
+The Finding family does not stand in this module. Scoring is
+defined in brief section 5.8: for each distinct query term, the
+title contributes 10 when the term stands in the title at all,
+the summary contributes 5 per occurrence, the tags contribute 5
+per occurrence counted inside each single tag item and summed
+over the items, and the body contributes 1 per occurrence, with
+each distinct term counted at most three times in any one of the
+summary, the tag, and the body fields.
+"""
 
-WEIGHTS = (("title", 10), ("summary", 5), ("body", 1))
+import dataclasses
+import datetime
 
+from brainstew.pages import PageRecord, PageType
 
-def _title(page: Page) -> str:
-    title = page.meta.get("title")
-    return title if isinstance(title, str) else ""
-
-
-def _score(page: Page, terms: list[str]) -> int:
-    total = 0
-    for field, weight in WEIGHTS:
-        text = page.meta.get(field) if field != "body" else page.body
-        if isinstance(text, str):
-            lowered = text.lower()
-            total += weight * sum(lowered.count(t) for t in terms)
-    return total
-
-
-def _escape(text: str) -> str:
-    return "".join(
-        ch if ch.isprintable() else ch.encode("unicode_escape").decode("ascii")
-        for ch in text
-    )
+EDGE_PUNCTUATION = ",.;:!?" + "()\"'"
 
 
-def search(wiki: Path, query: str) -> list[tuple[Page, int]]:
-    terms = query.lower().split()
+@dataclasses.dataclass(frozen=True)
+class SearchHit:
+    """One search hit record, in the plan section 3.2 shape."""
+
+    slug: str
+    title: str
+    page_type: PageType
+    score: int
+    summary: str
+    updated: datetime.date
+    latest_as_of: datetime.date | None
+
+
+@dataclasses.dataclass(frozen=True)
+class EmptyQuery:
+    """The return form for a query that holds no term.
+
+    A query whose terms all strip to nothing under opening 18
+    stands as a usage fault that the command line module maps at
+    exit 2. run_search exposes that state in this return form
+    rather than scoring any page, so no page is scored for such
+    a query and no hit tuple stands in its place.
+    """
+
+    query: str
+
+
+def query_terms(query: str) -> tuple:
+    """Split one query into its distinct terms, under opening 18.
+
+    The query is split on whitespace and lower cased, and the
+    punctuation of opening 18 is stripped from the start and the
+    end of each term and from nowhere else. A term that stripping
+    reduces to nothing is dropped. Distinct terms stand in the
+    order they first appear.
+    """
+    terms = []
+    for raw in query.lower().split():
+        term = raw.strip(EDGE_PUNCTUATION)
+        if term and term not in terms:
+            terms.append(term)
+    return tuple(terms)
+
+
+def _capped_count(text: str, term: str) -> int:
+    return min(text.lower().count(term), 3)
+
+
+def score_page(page: PageRecord, terms: tuple) -> int:
+    """Score one page against the distinct terms, brief 5.8."""
+    score = 0
+    for term in dict.fromkeys(term.lower() for term in terms if term):
+        if term in page.title.lower():
+            score += 10
+        score += 5 * _capped_count(page.summary, term)
+        tag_total = 0
+        for item in page.tags:
+            tag_total += item.lower().count(term)
+        score += 5 * min(tag_total, 3)
+        score += 1 * _capped_count(page.body, term)
+    return score
+
+
+def run_search(page_set, query: str, limit: int):
+    """Run one search over a page set.
+
+    Returns a pair holding the tuple of SearchHit values after
+    the limit is applied and the matched count, the count of
+    pages whose score is above zero whether or not a hit is
+    returned for them. At limit 0 no hit is returned and the
+    matched count still stands, which is the limit 0 case of
+    opening 12. A query holding no term returns an EmptyQuery
+    value instead of the pair, and no page is scored.
+    """
+    terms = query_terms(query)
     if not terms:
-        return []
-    scored = []
-    for path, page in discover_pages(wiki):
-        if page is None:
-            try:
-                rel = path.relative_to(wiki.parent)
-            except ValueError:
-                rel = path
-            print(f"error: cannot read {_escape(str(rel))}: skipping", file=sys.stderr)
+        return EmptyQuery(query=query)
+    hits = []
+    for page in page_set.pages:
+        if not isinstance(page, PageRecord):
             continue
-        score = _score(page, terms)
+        score = score_page(page, terms)
         if score > 0:
-            scored.append((page, score))
-    scored.sort(key=lambda ps: (-ps[1], _title(ps[0])))
-    return scored
-
-
-def run(args: argparse.Namespace) -> int:
-    if args.limit < 0:
-        print(f"error: --limit must be >= 0, got {args.limit}", file=sys.stderr)
-        return 2
-    root = Path(args.root)
-    wiki = root / "wiki"
-    if wiki.is_symlink() or any(p.is_symlink() for p in (root, *root.parents)):
-        print(f"error: {root} contains a symlink component; refusing to read", file=sys.stderr)
-        return 2
-    if not wiki.is_dir():
-        print(f"error: no wiki dir at {wiki}", file=sys.stderr)
-        return 2
-    results = search(wiki, args.query)
-    if not results:
-        return 1
-    for page, _ in results[: args.limit]:
-        summary = page.meta.get("summary", "")
-        if isinstance(summary, str):
-            summary = _escape(summary)
-        print(f"{_escape(page.slug)}\t{_escape(page.meta.get('type', ''))}\t{summary}")
-    return 0
+            latest = max(page.as_of_dates) if page.as_of_dates else None
+            hits.append(
+                SearchHit(
+                    slug=page.slug,
+                    title=page.title,
+                    page_type=page.page_type,
+                    score=score,
+                    summary=page.summary,
+                    updated=page.updated,
+                    latest_as_of=latest,
+                )
+            )
+    hits.sort(key=lambda hit: (-hit.score, hit.title.lower(), hit.slug))
+    matched = len(hits)
+    if limit == 0:
+        return ((), matched)
+    return (tuple(hits[:limit]), matched)

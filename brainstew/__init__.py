@@ -1,11 +1,3 @@
-"""brainstew: a minimal LLM Wiki starter built for AgenC."""
+"""Brainstew, a small wiki kit."""
 
-from brainstew.frontmatter import FrontmatterError, parse_frontmatter
-from brainstew.pages import Page, discover_pages
-
-__all__ = [
-    "FrontmatterError",
-    "Page",
-    "discover_pages",
-    "parse_frontmatter",
-]
+__version__ = "0.1.0"

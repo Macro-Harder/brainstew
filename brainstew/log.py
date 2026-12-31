@@ -1,129 +1,289 @@
-"""Show entries from the wiki log."""
+"""Log grammar module: parsing and selection of wiki log entries.
 
-import argparse
+Owns the log grammar of brief section 5.4 and the tail and filter
+selection of brief section 5.5. The date rule is not built here: entry
+dates are validated through the one shared validator,
+validate_date in brainstew/frontmatter.py (plan opening 7).
+
+The parser returns an algebraic LogResult. Parsed holds the entries
+tuple. Malformed holds a tuple of Finding values. One malformed entry
+blocks every log read: no degraded or partial read form stands, so a
+Malformed result carries no entries at all.
+
+The Finding family (CheckCode, Severity, PageLocation, WikiLocation,
+Finding) stands in one home only, in brainstew/frontmatter.py, under
+the build team route on the Lead Engineer red flag RF-1 recorded by
+brainstew-build-04 in records/STEP-14-build-04.md. This module imports
+that family and holds no copy of it, so a finding this parser builds
+crosses into the lint module unchanged in type. The frontmatter
+CheckCode set carries LG03 and LO01 beside LG01 and LG02, as opening
+9 assigns those checks to this parser through the lint module.
+"""
+
 import datetime
 import re
-import unicodedata
-import sys
-from pathlib import Path
+from dataclasses import dataclass
+from enum import Enum
 
-OP_RE = re.compile(r"## \[\d{4}-\d{2}-\d{2}\] (ingest|query|lint|edit) \| ")
-HEADING_RE = re.compile(r"## \[(\d{4}-\d{2}-\d{2})\] (ingest|query|lint|edit) \| \S")
-
-
-class LogReadError(ValueError):
-    """Raised when log.md cannot be read or contains malformed entries."""
-
-
-def _valid_date(value: str) -> bool:
-    try:
-        datetime.date.fromisoformat(value)
-    except ValueError:
-        return False
-    return True
+from brainstew.frontmatter import (
+    CheckCode,
+    Finding,
+    PageLocation,
+    Severity,
+    WikiLocation,
+    validate_date,
+)
 
 
-def split_entries(text: str) -> list[tuple[str, list[str]]]:
-    """Split log text into (heading, bullet lines) pairs."""
-    entries: list[tuple[str, list[str]]] = []
-    heading: str | None = None
-    bullets: list[str] = []
-    for line in text.splitlines():
-        if line.startswith("## "):
-            if heading is not None:
-                entries.append((heading, bullets))
-            match = HEADING_RE.match(line)
-            if match is None:
-                raise LogReadError(f"log.md has a malformed heading: {line}")
-            if not _valid_date(match.group(1)):
-                raise LogReadError(f"log.md has an impossible date in heading: {line}")
-            heading = line
-            bullets = []
-        elif heading is None and line.strip():
-            if line == "# Wiki Log":
-                continue
-            raise LogReadError(
-                f"log.md has content outside a log entry: {line}"
+class LogOp(Enum):
+    """The three log operation values of brief section 5.4."""
+
+    Ingest = "ingest"
+    Query = "query"
+    Lint = "lint"
+
+
+@dataclass(frozen=True)
+class LogEntry:
+    """One parsed log entry, in the plan section 3.2 shape."""
+
+    date: datetime.date
+    op: LogOp
+    title: str
+    heading_line: str
+    body_lines: tuple[str, ...]
+    position: int
+
+
+class LogResult:
+    """Base of the algebraic log parse result."""
+
+
+@dataclass(frozen=True)
+class Parsed(LogResult):
+    """A log that parsed whole, holding its entries in file order."""
+
+    entries: tuple[LogEntry, ...]
+
+
+@dataclass(frozen=True)
+class Malformed(LogResult):
+    """A log that failed the grammar, holding its findings only."""
+
+    findings: tuple[Finding, ...]
+
+
+_HEADING = re.compile(r"^## \[([0-9]{4}-[0-9]{2}-[0-9]{2})\] ([^ ]+) \| (.*)$")
+
+_OP_BY_TEXT = {
+    "ingest": LogOp.Ingest,
+    "query": LogOp.Query,
+    "lint": LogOp.Lint,
+}
+
+
+def _finding(code: CheckCode, fault_text: str) -> Finding:
+    return Finding(
+        code=code,
+        severity=Severity.Error,
+        location=WikiLocation(),
+        fault_text=fault_text,
+    )
+
+
+def _normalise_line_endings(text: str) -> str:
+    """Read CRLF and CR line endings as one line ending (opening 4)."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def parse_log(text: str | bytes) -> LogResult:
+    """Parse log text under the brief section 5.4 grammar.
+
+    Returns Parsed holding the entries tuple, or Malformed holding a
+    tuple of Finding values. A log holding no entries, standing as
+    blank lines only, is a Parsed result with an empty entries tuple
+    (plan opening 9). Raises nothing for a grammar fault.
+    """
+    if isinstance(text, bytes):
+        try:
+            text = text.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            return Malformed(
+                findings=(
+                    _finding(
+                        CheckCode.LG01,
+                        "log text is not valid UTF-8: %s" % (exc,),
+                    ),
+                )
             )
-        elif line.startswith("- ") and heading is not None:
-            bullets.append(line)
-    if heading is not None:
-        entries.append((heading, bullets))
-    return entries
+    lines = _normalise_line_endings(text).split("\n")
 
+    findings: list[Finding] = []
+    entries: list[LogEntry] = []
+    current_date: datetime.date | None = None
+    current_op: LogOp | None = None
+    current_title = ""
+    current_heading = ""
+    current_body: list[str] = []
+    have_entry = False
+    in_broken_entry = False
+    last_date: datetime.date | None = None
 
-def read_log(wiki: Path) -> list[tuple[str, list[str]]]:
-    try:
-        text = (wiki / "log.md").read_text(encoding="utf-8")
-    except UnicodeDecodeError as exc:
-        raise LogReadError(f"log.md is not valid UTF-8: {exc}") from exc
-    except OSError as exc:
-        raise LogReadError(f"cannot read log.md: {exc.strerror or exc}") from exc
-    return split_entries(text)
+    def close_entry() -> None:
+        if have_entry and current_date is not None and current_op is not None:
+            entries.append(
+                LogEntry(
+                    date=current_date,
+                    op=current_op,
+                    title=current_title,
+                    heading_line=current_heading,
+                    body_lines=tuple(current_body),
+                    position=len(entries),
+                )
+            )
 
-
-_CTRL_RE = re.compile(r"[\x00-\x09\x0b-\x1f\x7f\x80-\x9f]")
-
-
-def _escape_ctrl(match: re.Match[str]) -> str:
-    return "".join(f"\\x{ord(ch):02x}" for ch in match.group())
-
-
-def _escape_char(ch: str) -> str:
-    if _CTRL_RE.match(ch):
-        return f"\\x{ord(ch):02x}"
-    if unicodedata.category(ch) == "Cf":
-        return f"\\u{ord(ch):04x}"
-    return ch
-
-
-def render(entries: list[tuple[str, list[str]]]) -> str:
-    text = "\n\n".join("\n".join([h, *b]) for h, b in entries)
-    return "".join(_escape_char(ch) for ch in text)
-
-
-def run(args: argparse.Namespace) -> int:
-    root = Path(args.root).absolute()
-    current = Path(root.anchor)
-    for part in root.parts[1:]:
-        current = current / part
-        if current.is_symlink():
-            print(f"error: {current} is a symlink; refusing to read", file=sys.stderr)
-            return 2
-    wiki = root / "wiki"
-    if wiki.is_symlink():
-        print(f"error: {wiki} is a symlink; refusing to read", file=sys.stderr)
-        return 2
-    if not wiki.is_dir():
-        print(f"error: no wiki dir at {wiki}", file=sys.stderr)
-        return 2
-    log = wiki / "log.md"
-    try:
-        log_is_symlink = log.is_symlink()
-        log_is_file = log.is_file()
-    except OSError as exc:
-        print(
-            f"error: cannot inspect log.md at {log}: {exc.strerror or exc}",
-            file=sys.stderr,
+    for line in lines:
+        if line.strip() == "":
+            continue
+        if line.startswith("## "):
+            match = _HEADING.match(line)
+            if match is None:
+                findings.append(
+                    _finding(
+                        CheckCode.LG01,
+                        "malformed log heading: %s" % (line,),
+                    )
+                )
+                in_broken_entry = True
+                continue
+            date_text, op_text, title = match.groups()
+            if op_text not in _OP_BY_TEXT:
+                findings.append(
+                    _finding(
+                        CheckCode.LG01,
+                        "log heading names an operation outside ingest, "
+                        "query, and lint: %s" % (line,),
+                    )
+                )
+                in_broken_entry = True
+                continue
+            if "|" in title:
+                findings.append(
+                    _finding(
+                        CheckCode.LG01,
+                        "log entry title contains a pipe character: %s"
+                        % (line,),
+                    )
+                )
+                in_broken_entry = True
+                continue
+            if title.strip() == "":
+                findings.append(
+                    _finding(
+                        CheckCode.LG01,
+                        "log entry title is empty: %s" % (line,),
+                    )
+                )
+                in_broken_entry = True
+                continue
+            entry_date = validate_date(date_text)
+            if entry_date is None:
+                findings.append(
+                    _finding(
+                        CheckCode.LG02,
+                        "log entry date is not a real calendar date: %s"
+                        % (date_text,),
+                    )
+                )
+                in_broken_entry = True
+                continue
+            if last_date is not None and entry_date < last_date:
+                findings.append(
+                    _finding(
+                        CheckCode.LG02,
+                        "log entry date %s is earlier than the date of "
+                        "the entry before it" % (date_text,),
+                    )
+                )
+            last_date = entry_date
+            close_entry()
+            current_date = entry_date
+            current_op = _OP_BY_TEXT[op_text]
+            current_title = title
+            current_heading = line
+            current_body = []
+            have_entry = True
+            in_broken_entry = False
+            continue
+        if in_broken_entry:
+            continue
+        if not have_entry:
+            findings.append(
+                _finding(
+                    CheckCode.LG01,
+                    "content outside a log entry: %s" % (line,),
+                )
+            )
+            continue
+        if line.startswith("- "):
+            current_body.append(line)
+            continue
+        findings.append(
+            _finding(
+                CheckCode.LG01,
+                "line inside a log entry is not a bullet line: %s" % (line,),
+            )
         )
-        return 2
-    if log_is_symlink:
-        print(f"error: {log} is a symlink; refusing to read", file=sys.stderr)
-        return 2
-    if not log_is_file:
-        print(f"error: no log.md at {log}", file=sys.stderr)
-        return 2
-    try:
-        entries = read_log(wiki)
-    except LogReadError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
-    if args.op:
-        entries = [e for e in entries if OP_RE.match(e[0]) and OP_RE.match(e[0]).group(1) == args.op]
-    if args.n > 0:
-        entries = entries[-args.n:]
+
+    close_entry()
+    if findings:
+        return Malformed(findings=tuple(findings))
+    return Parsed(entries=tuple(entries))
+
+
+def _coerce_op(op: LogOp | str | None) -> LogOp | None:
+    if op is None or isinstance(op, LogOp):
+        return op
+    if isinstance(op, str):
+        if op in _OP_BY_TEXT:
+            return _OP_BY_TEXT[op]
+        for member in LogOp:
+            if member.name == op:
+                return member
+    raise ValueError(
+        "select_entries: op must be one of ingest, query, lint, or None; "
+        "got %r" % (op,)
+    )
+
+
+def select_entries(
+    entries: tuple[LogEntry, ...],
+    op: LogOp | None,
+    count: int,
+) -> tuple[LogEntry, ...]:
+    """Select the last count entries matching op, in file order.
+
+    A count of zero selects no entries. Equal dates stand in file
+    order, because selection never reorders the entries it is given.
+    """
+    if count < 0:
+        raise ValueError(
+            "select_entries: count must not be negative; got %d" % (count,)
+        )
+    wanted = _coerce_op(op)
+    if wanted is None:
+        matched = tuple(entries)
     else:
-        entries = []
-    if entries:
-        print(render(entries))
-    return 0
+        matched = tuple(entry for entry in entries if entry.op is wanted)
+    if count == 0:
+        return ()
+    return matched[-count:]
+
+
+def render_entry(entry: LogEntry) -> str:
+    """Render one entry in its stored form (plan opening 15).
+
+    The heading line stands exactly as it stands in the file, then
+    its bullet lines exactly as they stand. No heading is rebuilt.
+    """
+    return "\n".join((entry.heading_line,) + tuple(entry.body_lines))
