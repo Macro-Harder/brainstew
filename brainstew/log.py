@@ -28,7 +28,6 @@ from enum import Enum
 from brainstew.frontmatter import (
     CheckCode,
     Finding,
-    PageLocation,
     Severity,
     WikiLocation,
     validate_date,
@@ -96,6 +95,23 @@ def _normalise_line_endings(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
+_FAULT_LINE_LIMIT = 120
+
+
+def _excerpt(line: str) -> str:
+    """A bounded excerpt of one offending line, for a fault text.
+
+    R15-06: a fault text embeds at most the first 120 characters of
+    the offending line, with the full length stated where the line
+    is longer, so a damaged line cannot make the report that names
+    it grow with the damage. The bound is this module's stated form
+    of REQ-BOUND-01 for log fault texts.
+    """
+    if len(line) <= _FAULT_LINE_LIMIT:
+        return line
+    return line[:_FAULT_LINE_LIMIT] + f"... [line of {len(line)} characters, truncated]"
+
+
 def parse_log(text: str | bytes) -> LogResult:
     """Parse log text under the brief section 5.4 grammar.
 
@@ -103,6 +119,12 @@ def parse_log(text: str | bytes) -> LogResult:
     tuple of Finding values. A log holding no entries, standing as
     blank lines only, is a Parsed result with an empty entries tuple
     (plan opening 9). Raises nothing for a grammar fault.
+
+    A leading byte order mark is stripped before parsing, as the
+    page and index grammars strip one (brief section 5.3). Date
+    order is not a grammar fault: entries stand in file order in a
+    Parsed result whatever their dates, and the date order check is
+    lint's LO01 over the parsed entries (plan OP-8).
     """
     if isinstance(text, bytes):
         try:
@@ -112,11 +134,13 @@ def parse_log(text: str | bytes) -> LogResult:
                 findings=(
                     _finding(
                         CheckCode.LG01,
-                        "log text is not valid UTF-8: %s" % (exc,),
+                        f"log text is not valid UTF-8: {exc}",
                     ),
                 )
             )
-    lines = _normalise_line_endings(text).split("\n")
+    text = _normalise_line_endings(text)
+    text = text.removeprefix("\ufeff")
+    lines = text.split("\n")
 
     findings: list[Finding] = []
     entries: list[LogEntry] = []
@@ -127,7 +151,6 @@ def parse_log(text: str | bytes) -> LogResult:
     current_body: list[str] = []
     have_entry = False
     in_broken_entry = False
-    last_date: datetime.date | None = None
 
     def close_entry() -> None:
         if have_entry and current_date is not None and current_op is not None:
@@ -151,7 +174,7 @@ def parse_log(text: str | bytes) -> LogResult:
                 findings.append(
                     _finding(
                         CheckCode.LG01,
-                        "malformed log heading: %s" % (line,),
+                        f"malformed log heading: {_excerpt(line)}",
                     )
                 )
                 in_broken_entry = True
@@ -162,7 +185,7 @@ def parse_log(text: str | bytes) -> LogResult:
                     _finding(
                         CheckCode.LG01,
                         "log heading names an operation outside ingest, "
-                        "query, and lint: %s" % (line,),
+                        f"query, and lint: {_excerpt(line)}",
                     )
                 )
                 in_broken_entry = True
@@ -171,8 +194,7 @@ def parse_log(text: str | bytes) -> LogResult:
                 findings.append(
                     _finding(
                         CheckCode.LG01,
-                        "log entry title contains a pipe character: %s"
-                        % (line,),
+                        f"log entry title contains a pipe character: {_excerpt(line)}",
                     )
                 )
                 in_broken_entry = True
@@ -181,7 +203,7 @@ def parse_log(text: str | bytes) -> LogResult:
                 findings.append(
                     _finding(
                         CheckCode.LG01,
-                        "log entry title is empty: %s" % (line,),
+                        f"log entry title is empty: {_excerpt(line)}",
                     )
                 )
                 in_broken_entry = True
@@ -191,21 +213,14 @@ def parse_log(text: str | bytes) -> LogResult:
                 findings.append(
                     _finding(
                         CheckCode.LG02,
-                        "log entry date is not a real calendar date: %s"
-                        % (date_text,),
+                        f"log entry date is not a real calendar date: {date_text}",
                     )
                 )
                 in_broken_entry = True
                 continue
-            if last_date is not None and entry_date < last_date:
-                findings.append(
-                    _finding(
-                        CheckCode.LG02,
-                        "log entry date %s is earlier than the date of "
-                        "the entry before it" % (date_text,),
-                    )
-                )
-            last_date = entry_date
+            # Date order stands unchecked here: it is lint's LO01
+            # over the parsed entries, not a grammar fault, so an
+            # out of order date never blocks the read (OP-8).
             close_entry()
             current_date = entry_date
             current_op = _OP_BY_TEXT[op_text]
@@ -221,7 +236,7 @@ def parse_log(text: str | bytes) -> LogResult:
             findings.append(
                 _finding(
                     CheckCode.LG01,
-                    "content outside a log entry: %s" % (line,),
+                    f"content outside a log entry: {_excerpt(line)}",
                 )
             )
             continue
@@ -231,7 +246,7 @@ def parse_log(text: str | bytes) -> LogResult:
         findings.append(
             _finding(
                 CheckCode.LG01,
-                "line inside a log entry is not a bullet line: %s" % (line,),
+                f"line inside a log entry is not a bullet line: {_excerpt(line)}",
             )
         )
 
@@ -251,8 +266,7 @@ def _coerce_op(op: LogOp | str | None) -> LogOp | None:
             if member.name == op:
                 return member
     raise ValueError(
-        "select_entries: op must be one of ingest, query, lint, or None; "
-        "got %r" % (op,)
+        f"select_entries: op must be one of ingest, query, lint, or None; got {op!r}"
     )
 
 
@@ -267,9 +281,7 @@ def select_entries(
     order, because selection never reorders the entries it is given.
     """
     if count < 0:
-        raise ValueError(
-            "select_entries: count must not be negative; got %d" % (count,)
-        )
+        raise ValueError(f"select_entries: count must not be negative; got {count}")
     wanted = _coerce_op(op)
     if wanted is None:
         matched = tuple(entries)

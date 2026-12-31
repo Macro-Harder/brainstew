@@ -18,7 +18,7 @@ summary, the tag, and the body fields.
 import dataclasses
 import datetime
 
-from brainstew.pages import PageRecord, PageType
+from brainstew.pages import PageRecord, PageSet, PageType
 
 EDGE_PUNCTUATION = ",.;:!?" + "()\"'"
 
@@ -50,7 +50,7 @@ class EmptyQuery:
     query: str
 
 
-def query_terms(query: str) -> tuple:
+def query_terms(query: str) -> tuple[str, ...]:
     """Split one query into its distinct terms, under opening 18.
 
     The query is split on whitespace and lower cased, and the
@@ -67,11 +67,30 @@ def query_terms(query: str) -> tuple:
     return tuple(terms)
 
 
+def _overlapping_count(text: str, term: str) -> int:
+    """Count the substring occurrences of term in text.
+
+    Every occurrence counts, including occurrences that share a
+    character with the one before them (brief section 5.8, in
+    the overlapping reading of Step 15 item R15-09): the term
+    aa stands in the text aaa twice, not once.
+    """
+    if not term:
+        return 0
+    lowered = text.lower()
+    count = 0
+    start = lowered.find(term)
+    while start != -1:
+        count += 1
+        start = lowered.find(term, start + 1)
+    return count
+
+
 def _capped_count(text: str, term: str) -> int:
-    return min(text.lower().count(term), 3)
+    return min(_overlapping_count(text, term), 3)
 
 
-def score_page(page: PageRecord, terms: tuple) -> int:
+def score_page(page: PageRecord, terms: tuple[str, ...]) -> int:
     """Score one page against the distinct terms, brief 5.8."""
     score = 0
     for term in dict.fromkeys(term.lower() for term in terms if term):
@@ -80,13 +99,15 @@ def score_page(page: PageRecord, terms: tuple) -> int:
         score += 5 * _capped_count(page.summary, term)
         tag_total = 0
         for item in page.tags:
-            tag_total += item.lower().count(term)
+            tag_total += _overlapping_count(item, term)
         score += 5 * min(tag_total, 3)
         score += 1 * _capped_count(page.body, term)
     return score
 
 
-def run_search(page_set, query: str, limit: int):
+def run_search(
+    page_set: PageSet, query: str, limit: int
+) -> tuple[tuple[SearchHit, ...], int] | EmptyQuery:
     """Run one search over a page set.
 
     Returns a pair holding the tuple of SearchHit values after

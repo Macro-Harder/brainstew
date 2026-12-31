@@ -1006,3 +1006,136 @@ def test_coverage_counting_family_members_report_their_figure(tmp_path, seed):
         result = run_lint_on(case_root)
         per_page, total = coverage_numbers(coverage_of(result))
         assert per_page[slug] == (cited, counted), (seed, index)
+
+
+# ----------------------------------------------------------------
+# Step 15 round 1 cures, brainstew-fix-16 (lint.py items)
+# ----------------------------------------------------------------
+
+def test_r15_05_or01_page_listed_in_another_pages_sources_is_not_orphan(
+    tmp_path,
+):
+    # R15-05: OR01 has two limbs in brief section 5.7. A page no
+    # other page links to is still not an orphan when another page
+    # lists it in its sources field as a source page.
+    wiki = Wiki(tmp_path)
+    wiki.add_page(
+        "concepts", "crossing-schedule", "concept",
+        body="A claim [[river-source]] stands.\n",
+    )
+    wiki.add_page(
+        "entities", "ferry-entity", "entity",
+        body="See [[river-source]] for the source.\n",
+        sources="[crossing-schedule]",
+    )
+    wiki.add_page(
+        "concepts", "lonely-page", "concept",
+        body="A claim [[river-source]] stands.\n",
+    )
+    wiki.finish()
+    result = run_lint_on(tmp_path)
+    or01_slugs = [
+        location_slug(f) for f in findings_of(result)
+        if getattr(f.code, "name", f.code) == "OR01"
+    ]
+    assert "crossing-schedule" not in or01_slugs, or01_slugs
+    assert "lonely-page" in or01_slugs, or01_slugs
+
+
+def test_r15_03_missing_schema_file_reports_in_its_own_form(tmp_path):
+    # R15-03, the lint.py reporting part: a missing AGENTS.md is
+    # not a skipped symlinked page file or folder, and it is not a
+    # name disagreement against an empty schema name. It stands as
+    # an IX01 finding that names the schema file fault itself.
+    wiki = Wiki(tmp_path)
+    wiki.finish()
+    (tmp_path / "AGENTS.md").unlink()
+    result = run_lint_on(tmp_path, schema_name="")
+    findings = findings_of(result)
+    sy01 = [f for f in findings
+            if getattr(f.code, "name", f.code) == "SY01"]
+    assert sy01 == [], [f.fault_text for f in sy01]
+    texts = [f.fault_text for f in findings]
+    assert not any("does not agree with the schema name" in t
+                   for t in texts), texts
+    schema_findings = [
+        f for f in findings
+        if getattr(f.code, "name", f.code) == "IX01"
+        and "schema" in f.fault_text
+    ]
+    assert schema_findings, texts
+
+
+def test_r15_01_date_order_log_yields_lo01_only(tmp_path):
+    # R15-01, the lint side: a date order faulted log now parses,
+    # so lint reports the fault as LO01 over the parsed entries,
+    # with no LG02 standing beside it, on an otherwise clean wiki.
+    wiki = Wiki(tmp_path)
+    wiki.finish()
+    wiki.write_log(entries=[
+        ("2026-01-16", "ingest", "Start",
+         ["Pages: river-source, ferry-entity"]),
+        ("2026-01-15", "lint", "Later pass", ["Counts recorded"]),
+    ])
+    result = run_lint_on(tmp_path)
+    codes = codes_of(result)
+    assert codes.count("LO01") == 1, codes
+    assert "LG02" not in codes, codes
+
+
+def test_r15_14_wide_wiki_cross_checks_stay_correct(tmp_path):
+    # R15-14: the per page cross checks (incoming links for OR01,
+    # log naming for LG03) stand correct on a wide wiki, where the
+    # repeated whole set scans they replace would dominate the run.
+    wiki = Wiki(tmp_path)
+    count = 120
+    for i in range(count):
+        slug = "page-%03d" % i
+        nxt = "page-%03d" % ((i + 1) % count)
+        wiki.add_page(
+            "concepts", slug, "concept",
+            body="A claim [[%s]] stands.\n" % nxt,
+        )
+    wiki.finish()
+    result = run_lint_on(tmp_path)
+    codes = codes_of(result)
+    assert "OR01" not in codes, codes
+    assert "LG03" not in codes, codes
+
+
+def test_r15_11_lint_result_carries_state_changed_false_on_quiet_run(
+    tmp_path,
+):
+    # R15-11, the lint run's use of the brief section 11 state
+    # recording: the lint result carries the detection outcome
+    # for the reporting line, and a quiet run carries False.
+    wiki = Wiki(tmp_path)
+    wiki.finish()
+    result = run_lint_on(tmp_path)
+    assert fields_of(result).get("state_changed") is False
+
+
+def test_r15_11_lint_result_reports_a_change_after_discovery(tmp_path):
+    # R15-11: a page file changed after discovery, before the
+    # lint run's end of run comparison, stands reported on the
+    # lint result.
+    from brainstew.lint import LintMode, run_lint
+    from brainstew.log import parse_log
+    from brainstew.pages import discover_pages, parse_index
+
+    wiki = Wiki(tmp_path)
+    wiki.finish()
+    page_set = discover_pages(tmp_path)
+    index = parse_index(
+        (tmp_path / "wiki" / "index.md").read_text(encoding="utf-8")
+    )
+    log = parse_log(
+        (tmp_path / "wiki" / "log.md").read_text(encoding="utf-8")
+    )
+    page_path = tmp_path / "wiki" / "sources" / "river-source.md"
+    page_path.write_text(
+        page_path.read_text(encoding="utf-8") + "A later line.\n",
+        encoding="utf-8",
+    )
+    result = run_lint(page_set, index, log, LintMode.Plain, "Test Wiki")
+    assert fields_of(result).get("state_changed") is True

@@ -223,8 +223,22 @@ def second_computation_terms(query):
     return terms
 
 
+def _overlapping_count(text, term):
+    # Brief section 5.8 counting, in the overlapping reading of
+    # Step 15 item R15-09: every substring occurrence counts,
+    # including occurrences that share a character.
+    if not term:
+        return 0
+    lowered = text.lower()
+    return sum(
+        1
+        for start in range(len(lowered) - len(term) + 1)
+        if lowered.startswith(term, start)
+    )
+
+
 def _capped_count(text, term):
-    return min(text.lower().count(term), 3)
+    return min(_overlapping_count(text, term), 3)
 
 
 def second_computation(pages, query):
@@ -244,7 +258,7 @@ def second_computation(pages, query):
             score += 5 * _capped_count(page["summary"], term)
             tag_total = 0
             for item in page.get("tags", []):
-                tag_total += item.lower().count(term)
+                tag_total += _overlapping_count(item, term)
             score += 5 * min(tag_total, 3)
             score += 1 * _capped_count(page["body"], term)
         if score > 0:
@@ -595,3 +609,22 @@ def test_im04_comparison_example_plus_family(tmp_path):
         got = [(hit["slug"], hit["score"]) for hit in parse_hits(result.stdout)]
         want = [(hit["slug"], hit["score"]) for hit in expected]
         assert got == want, (query, got, want)
+
+
+# ----------------------------------------------------------------
+# Step 15 round 1 cure, brainstew-fix-16 (search.py item)
+# ----------------------------------------------------------------
+
+def test_r15_09_overlapping_occurrences_are_counted(tmp_path):
+    # R15-09: brief section 5.8 counts substring occurrences, in
+    # the overlapping reading. The term aa stands in the text aaa
+    # twice in the summary and twice in the body, so the page
+    # scores 2 * 5 + 2 * 1 = 12, not the 6 of a non overlapping
+    # count.
+    pages = [base_page("overlap-page", "Plain title", "aaa", "aaa")]
+    root = make_wiki(tmp_path, pages)
+    result = run_search(root, "aa")
+    assert result.returncode == 0, result.stdout + result.stderr
+    hits = parse_hits(result.stdout)
+    assert hits and hits[0]["slug"] == "overlap-page", hits
+    assert hits[0]["score"] == 12, hits

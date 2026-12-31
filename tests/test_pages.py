@@ -486,3 +486,132 @@ def test_resolve_root_does_not_refuse_for_a_symlinked_ancestor(tmp_path):
     os.symlink(real_parent, link_parent, target_is_directory=True)
     result = resolve(link_parent / "kit")
     assert type(result).__name__ == "Resolved"
+
+
+# ---------------------------------------------------------------------
+# Step 15 round 1 cures, brainstew-fix-15. Each test below pins one
+# register item and fails on the product as it stood at the round
+# opening (build head 48148a9).
+# ---------------------------------------------------------------------
+
+import pathlib
+import subprocess
+import sys
+
+
+def schema_failure_of(page_set):
+    return get_named(
+        page_set,
+        ("schema_failure", "schema_error", "schema_read_failure"),
+        "schema failure",
+    )
+
+
+def test_r15_03_missing_schema_file_is_not_a_skipped_symlink(tmp_path):
+    root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
+    (root / "AGENTS.md").unlink()
+    page_set = discover(root)
+    assert not any("AGENTS.md" in str(p) for p in skipped_of(page_set))
+    assert skipped_count_of(page_set) == 0
+    failure = schema_failure_of(page_set)
+    assert failure
+    assert "could not be read" in str(failure)
+
+
+def test_r15_03_unreadable_schema_file_is_not_a_skipped_symlink(tmp_path):
+    root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
+    (root / "AGENTS.md").write_bytes(b"\xff\xfe not utf-8")
+    page_set = discover(root)
+    assert not any("AGENTS.md" in str(p) for p in skipped_of(page_set))
+    assert skipped_count_of(page_set) == 0
+    failure = schema_failure_of(page_set)
+    assert failure
+    assert "could not be read" in str(failure)
+
+
+def test_r15_04_non_utf8_index_returns_a_fault_value_not_a_raise():
+    from brainstew.pages import parse_index
+
+    result = parse_index(b"\xff\xfe not utf-8")
+    faults = list(get_named(result, ("faults",), "index faults"))
+    assert faults
+    assert any("UTF-8" in str(f) for f in faults)
+
+
+def test_r15_06_index_fault_text_is_bounded():
+    from brainstew.pages import parse_index
+
+    line = "x" * 5000
+    result = parse_index("# Test Wiki\n\n## Sources\n" + line + "\n")
+    faults = list(get_named(result, ("faults",), "index faults"))
+    assert len(faults) == 1
+    assert len(str(faults[0])) <= 210
+    assert str(faults[0]).startswith("x" * 100)
+
+
+def test_r15_10_fifo_in_a_page_folder_is_reported_not_hung(tmp_path):
+    root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
+    (root / "wiki" / "concepts").mkdir(parents=True, exist_ok=True)
+    os.mkfifo(root / "wiki" / "concepts" / "zz-fifo.md")
+    code = (
+        "import sys\n"
+        "from brainstew.pages import discover_pages\n"
+        "page_set = discover_pages(sys.argv[1])\n"
+        "for page in page_set.pages:\n"
+        "    print(page.slug, type(page.read_state).__name__)\n"
+        "print('unreadable:', page_set.unreadable_count)\n"
+    )
+    env = dict(os.environ)
+    build_root = str(pathlib.Path(__file__).resolve().parent.parent)
+    env["PYTHONPATH"] = build_root + os.pathsep + env.get("PYTHONPATH", "")
+    try:
+        run = subprocess.run(
+            [sys.executable, "-c", code, str(root)],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            env=env,
+        )
+    except subprocess.TimeoutExpired:
+        raise AssertionError("discovery hung on a FIFO page file")
+    assert run.returncode == 0, run.stderr
+    assert "zz-fifo" in run.stdout
+    assert "unreadable: 1" in run.stdout
+
+
+def test_r15_11_discovery_records_file_states_and_detects_change(tmp_path):
+    from brainstew.pages import state_changed_during_run
+
+    root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
+    page_set = discover(root)
+    states = get_named(
+        page_set,
+        ("file_states", "read_files", "read_file_states"),
+        "recorded file states",
+    )
+    assert states
+    assert any("river-source" in str(entry[0]) for entry in states)
+    assert state_changed_during_run(page_set) is False
+    page_path = root / "wiki" / "sources" / "river-source.md"
+    page_path.write_text(
+        page_path.read_text(encoding="utf-8") + "A later line.\n",
+        encoding="utf-8",
+    )
+    assert state_changed_during_run(page_set) is True
+
+
+def test_r15_13_bom_schema_title_reads_as_its_plain_form(tmp_path):
+    root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
+    (root / "AGENTS.md").write_bytes(b"\xef\xbb\xbf# Test Wiki\n")
+    page_set = discover(root)
+    assert get_named(page_set, ("schema_name",), "schema name") == "Test Wiki"
+    assert schema_failure_of(page_set) is None
+
+
+def test_r15_15_page_named_directory_is_counted_as_stray_markdown(tmp_path):
+    root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
+    (root / "wiki" / "concepts").mkdir(parents=True, exist_ok=True)
+    (root / "wiki" / "concepts" / "zz-dir.md").mkdir()
+    page_set = discover(root)
+    markdown, _other = stray_counts_of(page_set)
+    assert markdown >= 1

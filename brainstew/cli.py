@@ -20,15 +20,32 @@ that one family and builds no second finding form.
 
 import dataclasses
 import enum
+import os
 import pathlib
 import sys
 import unicodedata
+from collections.abc import Callable
+from typing import cast
 
-from brainstew.frontmatter import PageLocation, Severity, WikiLocation
-from brainstew.lint import CODE_ORDER, LintMode, effective_severity, run_lint
+from brainstew.frontmatter import (
+    CheckCode,
+    Finding,
+    PageLocation,
+    Severity,
+    WikiLocation,
+)
+from brainstew.lint import (
+    CODE_ORDER,
+    Coverage,
+    LintMode,
+    LintResult,
+    effective_severity,
+    run_lint,
+)
 from brainstew.log import LogOp, Malformed, Parsed, parse_log, select_entries
 from brainstew.pages import (
     MissingTying,
+    PageSet,
     Refused,
     Resolved,
     discover_pages,
@@ -121,8 +138,7 @@ LIMIT_LINE = (
 )
 
 SCOPE_LINE = (
-    "scope: body text only; headings, code, and blockquote "
-    "lines are not counted"
+    "scope: body text only; headings, code, and blockquote lines are not counted"
 )
 
 
@@ -178,7 +194,7 @@ def escape_value(value: str) -> str:
         if char == "|":
             parts.append("\\|")
         elif unicodedata.category(char) in _ESCAPE_CATEGORIES:
-            parts.append("\\u%04x" % ord(char))
+            parts.append(f"\\u{ord(char):04x}")
         else:
             parts.append(char)
     return "".join(parts)
@@ -194,7 +210,7 @@ def escape_line(value: str) -> str:
     parts = []
     for char in value:
         if unicodedata.category(char) in _ESCAPE_CATEGORIES:
-            parts.append("\\u%04x" % ord(char))
+            parts.append(f"\\u{ord(char):04x}")
         else:
             parts.append(char)
     return "".join(parts)
@@ -222,27 +238,27 @@ class ReportHeader:
     returned: int = 0
     filter_name: str = "all"
 
-    def lines(self) -> tuple:
+    def lines(self) -> tuple[str, ...]:
         """Render the header in the exact form of opening 12."""
         head = [
             "root: " + escape_value(self.root),
             "command: " + self.command.value,
         ]
         if self.command is CliCommand.Lint:
-            head.append("errors: %d" % self.errors)
-            head.append("warnings: %d" % self.warnings)
-            head.append("skipped: %d" % self.skipped)
-            head.append("stray markdown: %d" % self.stray_markdown)
-            head.append("stray other: %d" % self.stray_other)
+            head.append(f"errors: {self.errors}")
+            head.append(f"warnings: {self.warnings}")
+            head.append(f"skipped: {self.skipped}")
+            head.append(f"stray markdown: {self.stray_markdown}")
+            head.append(f"stray other: {self.stray_other}")
         elif self.command is CliCommand.Search:
-            head.append("hits: %d" % self.hits)
-            head.append("limit: %d" % self.limit)
-            head.append("unreadable: %d" % self.unreadable)
-            head.append("skipped: %d" % self.skipped)
-            head.append("stray markdown: %d" % self.stray_markdown)
-            head.append("stray other: %d" % self.stray_other)
+            head.append(f"hits: {self.hits}")
+            head.append(f"limit: {self.limit}")
+            head.append(f"unreadable: {self.unreadable}")
+            head.append(f"skipped: {self.skipped}")
+            head.append(f"stray markdown: {self.stray_markdown}")
+            head.append(f"stray other: {self.stray_other}")
         else:
-            head.append("returned: %d" % self.returned)
+            head.append(f"returned: {self.returned}")
             head.append("filter: " + escape_value(self.filter_name))
         return tuple(head)
 
@@ -250,7 +266,7 @@ class ReportHeader:
 class _UsageFault(Exception):
     """One argument fault, carrying its printed fault line."""
 
-    def __init__(self, line: str):
+    def __init__(self, line: str) -> None:
         super().__init__(line)
         self.line = line
 
@@ -276,23 +292,81 @@ class _SearchRequest:
     limit: int
 
 
-def _fault(root: str, command_name: str, detail: str) -> _UsageFault:
-    return _UsageFault(
-        "error: %s: %s: usage: %s" % (root, command_name, detail)
+_FAULT_VALUE_LIMIT = 200
+
+STATE_CHANGED_LINE = (
+    "state changed during run: this output may mix two states "
+    "of the wiki; rerun before acting on it"
+)
+
+
+def _bounded(value: str) -> str:
+    """Bound one input value embedded in a fault line (R15-06).
+
+    A value longer than the limit is cut to the limit and the
+    whole length is stated, so a fault line stays one line of
+    ordinary size however large the offending input stands.
+    """
+    if len(value) <= _FAULT_VALUE_LIMIT:
+        return value
+    return (
+        value[:_FAULT_VALUE_LIMIT] + f"... [truncated: {len(value)} characters in all]"
     )
 
 
-def _take_root(tokens, index, root, command_name):
-    """Read one --root at tokens[index]; return (value, next index)."""
+def _fault(root: str, command_name: str, detail: str) -> _UsageFault:
+    """Build one usage fault, escaped under Boundary 3 (R15-08).
+
+    The whole line passes through escape_value, the Boundary 3
+    helper of brief section 7, so an argument value holding a
+    control character or a pipe reaches stderr in escaped form
+    and cannot forge a new output line.
+    """
+    line = f"error: {_bounded(root)}: {command_name}: usage: {detail}"
+    return _UsageFault(escape_value(line))
+
+
+def _stat_snapshot(root: pathlib.Path) -> dict[str, tuple[int, int]]:
+    """Record size and mtime of every file under root (brief 11)."""
+    snapshot: dict[str, tuple[int, int]] = {}
+    for path in sorted(root.rglob("*")):
+        if path.is_file() and not path.is_symlink():
+            info = path.stat()
+            snapshot[str(path)] = (info.st_size, info.st_mtime_ns)
+    return snapshot
+
+
+def _state_changed(snapshot: dict[str, tuple[int, int]], root: pathlib.Path) -> bool:
+    """Compare the closing stat pass against the opening record."""
+    return _stat_snapshot(root) != snapshot
+
+
+def _take_root(
+    tokens: list[str], index: int, root: str, command_name: str
+) -> tuple[str, int]:
+    """Read one --root at tokens[index]; return (value, next index).
+
+    An empty root value is a usage fault naming the value
+    (R15-02): no command runs against the current directory on
+    an empty root.
+    """
     token = tokens[index]
     if token == "--root":
         if index + 1 >= len(tokens):
             raise _fault(root, command_name, "--root value is missing")
-        return tokens[index + 1], index + 2
-    return token[len("--root="):], index + 1
+        value = tokens[index + 1]
+        if value == "":
+            raise _fault(root, command_name, '--root value "" is empty')
+        return value, index + 2
+    value = token[len("--root=") :]
+    if value == "":
+        raise _fault(root, command_name, '--root value "" is empty')
+    return value, index + 1
 
 
-def _pre_parse(argv):
+def _pre_parse(
+    argv: list[str],
+) -> tuple[str | None, str | None, list[str]]:
     """First pass of opening 18: the global --root, either position.
 
     Reads a --root standing before the subcommand without
@@ -305,17 +379,15 @@ def _pre_parse(argv):
     while index < len(argv):
         token = argv[index]
         if token in _COMMAND_NAMES:
-            return pre_root, token, list(argv[index + 1:])
+            return pre_root, token, list(argv[index + 1 :])
         if token == "--root" or token.startswith("--root="):
             pre_root, index = _take_root(argv, index, ".", "wiki")
             continue
-        raise _UsageFault(
-            "error: .: wiki: usage: unexpected argument %s" % token
-        )
+        raise _fault(".", "wiki", f"unexpected argument {_bounded(token)}")
     return pre_root, None, []
 
 
-def _parse_log(root: str, tokens) -> _LogRequest:
+def _parse_log(root: str, tokens: list[str]) -> _LogRequest:
     """Main parse for the log path: its options, and a second --root."""
     count = 10
     op = None
@@ -326,8 +398,10 @@ def _parse_log(root: str, tokens) -> _LogRequest:
         if token == "--root" or token.startswith("--root="):
             root, index = _take_root(tokens, index, root, "log")
             continue
-        if token == "-n" or token.startswith("-n=") or (
-            token.startswith("-n") and len(token) > 2
+        if (
+            token == "-n"
+            or token.startswith("-n=")
+            or (token.startswith("-n") and len(token) > 2)
         ):
             if token == "-n":
                 if index + 1 >= len(tokens):
@@ -335,20 +409,24 @@ def _parse_log(root: str, tokens) -> _LogRequest:
                 value = tokens[index + 1]
                 index += 2
             elif token.startswith("-n="):
-                value = token[len("-n="):]
+                value = token[len("-n=") :]
                 index += 1
             else:
-                value = token[len("-n"):]
+                value = token[len("-n") :]
                 index += 1
             try:
                 count = int(value)
             except ValueError:
                 raise _fault(
-                    root, "log", "-n value %s is not a whole number" % value
+                    root,
+                    "log",
+                    f"-n value {_bounded(value)} is not a whole number",
                 ) from None
             if count < 0:
                 raise _fault(
-                    root, "log", "-n value %s must not be negative" % value
+                    root,
+                    "log",
+                    f"-n value {_bounded(value)} must not be negative",
                 )
             continue
         if token == "--op" or token.startswith("--op="):
@@ -358,22 +436,22 @@ def _parse_log(root: str, tokens) -> _LogRequest:
                 value = tokens[index + 1]
                 index += 2
             else:
-                value = token[len("--op="):]
+                value = token[len("--op=") :]
                 index += 1
             if value not in _OP_NAMES:
                 raise _fault(
                     root,
                     "log",
-                    "--op value %s is not one of ingest, query, lint" % value,
+                    f"--op value {_bounded(value)} is not one of ingest, query, lint",
                 )
             op = LogOp(value)
             op_name = value
             continue
-        raise _fault(root, "log", "unexpected argument %s" % token)
+        raise _fault(root, "log", f"unexpected argument {_bounded(token)}")
     return _LogRequest(root=root, count=count, op=op, op_name=op_name)
 
 
-def _parse_lint(root: str, tokens) -> _LintRequest:
+def _parse_lint(root: str, tokens: list[str]) -> _LintRequest:
     """Main parse for the lint path: --strict, and a second --root."""
     strict = False
     index = 0
@@ -386,11 +464,11 @@ def _parse_lint(root: str, tokens) -> _LintRequest:
             strict = True
             index += 1
             continue
-        raise _fault(root, "lint", "unexpected argument %s" % token)
+        raise _fault(root, "lint", f"unexpected argument {_bounded(token)}")
     return _LintRequest(root=root, strict=strict)
 
 
-def _parse_search(root: str, tokens) -> _SearchRequest:
+def _parse_search(root: str, tokens: list[str]) -> _SearchRequest:
     """Main parse for search: one query, --limit, a second --root."""
     query = None
     limit = 10
@@ -407,7 +485,7 @@ def _parse_search(root: str, tokens) -> _SearchRequest:
                 value = tokens[index + 1]
                 index += 2
             else:
-                value = token[len("--limit="):]
+                value = token[len("--limit=") :]
                 index += 1
             try:
                 limit = int(value)
@@ -415,19 +493,19 @@ def _parse_search(root: str, tokens) -> _SearchRequest:
                 raise _fault(
                     root,
                     "search",
-                    "--limit value %s is not a whole number" % value,
+                    f"--limit value {_bounded(value)} is not a whole number",
                 ) from None
             if limit < 0:
                 raise _fault(
                     root,
                     "search",
-                    "--limit value %s must not be negative" % value,
+                    f"--limit value {_bounded(value)} must not be negative",
                 )
             continue
         if token.startswith("-") and token != "":
-            raise _fault(root, "search", "unexpected argument %s" % token)
+            raise _fault(root, "search", f"unexpected argument {_bounded(token)}")
         if query is not None:
-            raise _fault(root, "search", "unexpected argument %s" % token)
+            raise _fault(root, "search", f"unexpected argument {_bounded(token)}")
         query = token
         index += 1
     if query is None:
@@ -440,17 +518,18 @@ def _print_header(header: ReportHeader) -> None:
         sys.stdout.write(line + "\n")
 
 
-def _refusal(root: str, command: CliCommand, resolved) -> int:
+def _refusal(root: str, command: CliCommand, resolved: Refused) -> int:
     sys.stderr.write(
-        "error: %s: %s: %s\n" % (root, command.value, resolved.reason.value)
+        f"error: {escape_value(root)}: {command.value}: "
+        f"{escape_value(resolved.reason.value)}\n"
     )
     return map_exit(command, Outcome.UsageOrRefusal).value
 
 
-def _missing_tying(root: str, command: CliCommand, resolved) -> int:
+def _missing_tying(root: str, command: CliCommand, resolved: MissingTying) -> int:
     sys.stderr.write(
-        "error: %s: %s: missing tying file: %s\n"
-        % (root, command.value, resolved.missing)
+        f"error: {escape_value(root)}: {command.value}: "
+        f"missing tying file: {escape_value(resolved.missing)}\n"
     )
     return map_exit(command, Outcome.UsageOrRefusal).value
 
@@ -464,7 +543,7 @@ def _run_log(request: _LogRequest) -> int:
     if isinstance(resolved, MissingTying):
         return _missing_tying(request.root, command, resolved)
     if not isinstance(resolved, Resolved):
-        raise RuntimeError("root resolution returned an unknown form")
+        raise TypeError("root resolution returned an unknown form")
     if request.count == 0:
         # A run with -n 0 returns the header only and reads no
         # entries, as brief OP-8 and opening 9 state.
@@ -488,9 +567,15 @@ def _run_log(request: _LogRequest) -> int:
                 filter_name=request.op_name,
             )
         )
+        # The parser findings carry the reason for the failure
+        # and stand printed under the header (R15-07); the same
+        # surfacing names the fault on the R15-01 path, whose
+        # entries half stands in the log parser itself.
+        for finding in result.findings:
+            sys.stdout.write(_finding_line(finding, LintMode.Plain) + "\n")
         return map_exit(command, Outcome.CommandFailure).value
     if not isinstance(result, Parsed):
-        raise RuntimeError("log parsing returned an unknown form")
+        raise TypeError("log parsing returned an unknown form")
     selected = select_entries(result.entries, request.op, request.count)
     _print_header(
         ReportHeader(
@@ -507,7 +592,7 @@ def _run_log(request: _LogRequest) -> int:
     return map_exit(command, Outcome.Success).value
 
 
-def _finding_line(finding, mode: LintMode) -> str:
+def _finding_line(finding: Finding, mode: LintMode) -> str:
     """Render one finding in the exact form of opening 13."""
     severity = effective_severity(finding.severity, mode)
     if isinstance(finding.location, PageLocation):
@@ -515,16 +600,16 @@ def _finding_line(finding, mode: LintMode) -> str:
     elif isinstance(finding.location, WikiLocation):
         location = "wiki"
     else:
-        raise RuntimeError("finding location returned an unknown form")
-    return "%s %s %s: %s" % (
-        finding.code.value,
-        severity.value,
-        location,
-        escape_value(finding.fault_text),
+        raise TypeError("finding location returned an unknown form")
+    return (
+        f"{finding.code.value} {severity.value} {location}: "
+        f"{escape_value(finding.fault_text)}"
     )
 
 
-def _group_findings(findings, page_set, mode: LintMode):
+def _group_findings(
+    findings: tuple[Finding, ...], page_set: PageSet, mode: LintMode
+) -> list[str]:
     """Group findings under opening 13 and return rendered lines.
 
     Groups stand by page in discovery order, the wiki level
@@ -533,20 +618,22 @@ def _group_findings(findings, page_set, mode: LintMode):
     which is the CODE_ORDER order of brainstew/lint.py.
     """
     rank = {code: place for place, code in enumerate(CODE_ORDER)}
-    order = {}
+    order: dict[str, int] = {}
     for place, page in enumerate(page_set.pages):
         order.setdefault(page.slug, place)
-    grouped = {}
+    grouped: dict[str | None, list[Finding]] = {}
     for finding in findings:
         if isinstance(finding.location, PageLocation):
             key = finding.location.slug
         elif isinstance(finding.location, WikiLocation):
             key = None
         else:
-            raise RuntimeError("finding location returned an unknown form")
+            raise TypeError("finding location returned an unknown form")
         grouped.setdefault(key, []).append(finding)
 
-    def group_key(item):
+    def group_key(
+        item: tuple[str | None, list[Finding]],
+    ) -> tuple[int, int, str]:
         key = item[0]
         if key is None:
             return (1, 0, "")
@@ -554,14 +641,17 @@ def _group_findings(findings, page_set, mode: LintMode):
 
     lines = []
     for key, group in sorted(grouped.items(), key=group_key):
-        for finding in sorted(
-            group, key=lambda item: rank.get(item.code, len(rank))
-        ):
+        for finding in sorted(group, key=lambda item: rank.get(item.code, len(rank))):
             lines.append(_finding_line(finding, mode))
     return lines
 
 
-def _print_lint_report(root, page_set, result, mode) -> int:
+def _print_lint_report(
+    root: str,
+    page_set: PageSet | None,
+    result: LintResult,
+    mode: LintMode,
+) -> int:
     """Print one lint report in the body order of opening 12."""
     command = CliCommand.Lint
     errors = 0
@@ -581,20 +671,17 @@ def _print_lint_report(root, page_set, result, mode) -> int:
             stray_markdown=(
                 page_set.stray_markdown_count if page_set is not None else 0
             ),
-            stray_other=(
-                page_set.stray_other_count if page_set is not None else 0
-            ),
+            stray_other=(page_set.stray_other_count if page_set is not None else 0),
         )
     )
     coverage = result.coverage
     for page_coverage in coverage.per_page:
         sys.stdout.write(
-            "coverage: %d of %d claims cited\n"
-            % (page_coverage.cited, page_coverage.counted)
+            f"coverage: {page_coverage.cited} of {page_coverage.counted} claims cited\n"
         )
     sys.stdout.write(
-        "coverage total: %d of %d claims cited\n"
-        % (coverage.total_cited, coverage.total_counted)
+        f"coverage total: {coverage.total_cited} of "
+        f"{coverage.total_counted} claims cited\n"
     )
     sys.stdout.write(LIMIT_LINE + "\n")
     sys.stdout.write(SCOPE_LINE + "\n")
@@ -604,7 +691,7 @@ def _print_lint_report(root, page_set, result, mode) -> int:
     else:
         for line in _group_findings(result.findings, page_set, mode):
             sys.stdout.write(line + "\n")
-    sys.stdout.write("lint: %d errors, %d warnings\n" % (errors, warnings))
+    sys.stdout.write(f"lint: {errors} errors, {warnings} warnings\n")
     if errors > 0:
         return map_exit(command, Outcome.CommandFailure).value
     return map_exit(command, Outcome.Success).value
@@ -627,36 +714,43 @@ def _run_lint(request: _LintRequest) -> int:
         # The missing tying divergence of plan section 3.3: for
         # lint a missing tying file is a wiki level error at
         # exit 1, under IX01 for a missing index and LG01 for a
-        # missing log, with the header printed.
-        from brainstew.frontmatter import CheckCode, Finding
-
+        # missing log, with the header printed. The result is a
+        # real Coverage and LintResult of brainstew/lint.py
+        # (Q-F17-01 route (a)); no local stub form stands here.
         if resolved.missing.endswith("index.md"):
-            code = CheckCode.IX01
+            fault_code = CheckCode.IX01
         else:
-            code = CheckCode.LG01
+            fault_code = CheckCode.LG01
         finding = Finding(
-            code=code,
+            code=fault_code,
             severity=Severity.Error,
             location=WikiLocation(),
             fault_text="missing tying file: " + resolved.missing,
         )
-        coverage = dataclasses.make_dataclass(
-            "CoverageStub", ["per_page", "total_cited", "total_counted"]
-        )(per_page=(), total_cited=0, total_counted=0)
-        result = dataclasses.make_dataclass(
-            "LintResultStub", ["findings", "coverage"]
-        )(findings=(finding,), coverage=coverage)
+        coverage = Coverage(per_page=(), total_cited=0, total_counted=0)
+        result = LintResult(findings=(finding,), coverage=coverage)
         return _print_lint_report(request.root, None, result, mode)
     if not isinstance(resolved, Resolved):
-        raise RuntimeError("root resolution returned an unknown form")
+        raise TypeError("root resolution returned an unknown form")
     root_path = pathlib.Path(request.root)
     page_set = discover_pages(root_path)
+    # A damaged index returns its fault in the IndexParse value
+    # from parse_index (the pages.py half of R15-04), and the
+    # lint report printed from here surfaces it in its IX01
+    # form; no internal failure stands on that path.
     index = parse_index((root_path / "wiki" / "index.md").read_bytes())
     log_result = parse_log((root_path / "wiki" / "log.md").read_bytes())
-    result = run_lint(
-        page_set, index, log_result, mode, page_set.schema_name
-    )
-    return _print_lint_report(request.root, page_set, result, mode)
+    result = run_lint(page_set, index, log_result, mode, page_set.schema_name)
+    code = _print_lint_report(request.root, page_set, result, mode)
+    # The state changed during run line of brief section 11
+    # stands after the report's ordinary form, in the cli.py
+    # reporting part of R15-11: discovery recorded the state,
+    # the lint run compared it, and the result carries the
+    # outcome in its state_changed field. The exit code is
+    # unchanged by the line.
+    if result.state_changed:
+        sys.stdout.write(STATE_CHANGED_LINE + "\n")
+    return code
 
 
 def _run_search(request: _SearchRequest) -> int:
@@ -668,14 +762,16 @@ def _run_search(request: _SearchRequest) -> int:
     if isinstance(resolved, MissingTying):
         return _missing_tying(request.root, command, resolved)
     if not isinstance(resolved, Resolved):
-        raise RuntimeError("root resolution returned an unknown form")
-    page_set = discover_pages(pathlib.Path(request.root))
+        raise TypeError("root resolution returned an unknown form")
+    root_path = pathlib.Path(request.root)
+    snapshot = _stat_snapshot(root_path)
+    page_set = discover_pages(root_path)
     outcome = run_search(page_set, request.query, request.limit)
     if isinstance(outcome, EmptyQuery):
         fault = _fault(
             request.root,
             "search",
-            "query %s holds no term" % request.query,
+            f"query {_bounded(request.query)} holds no term",
         )
         sys.stderr.write(fault.line + "\n")
         return map_exit(command, Outcome.UsageOrRefusal).value
@@ -698,31 +794,71 @@ def _run_search(request: _SearchRequest) -> int:
     )
     sys.stdout.write(LEGEND_LINE + "\n")
     for hit in hits:
-        line = "%s | %s | score: %d | %s | updated: %s" % (
-            escape_value(hit.slug),
-            hit.page_type.value,
-            hit.score,
-            escape_value(hit.summary),
-            hit.updated.isoformat(),
+        line = (
+            f"{escape_value(hit.slug)} | {hit.page_type.value} | "
+            f"score: {hit.score} | {escape_value(hit.summary)} | "
+            f"updated: {hit.updated.isoformat()}"
         )
         if hit.latest_as_of is not None:
-            line += " | latest as-of: %s" % hit.latest_as_of.isoformat()
+            line += f" | latest as-of: {hit.latest_as_of.isoformat()}"
         sys.stdout.write(line + "\n")
     if request.limit == 0:
         if matched > 0:
-            return map_exit(command, Outcome.Success).value
-        return map_exit(command, Outcome.CommandFailure).value
-    if hits:
-        return map_exit(command, Outcome.Success).value
-    return map_exit(command, Outcome.CommandFailure).value
+            code = map_exit(command, Outcome.Success).value
+        else:
+            code = map_exit(command, Outcome.CommandFailure).value
+    elif hits:
+        code = map_exit(command, Outcome.Success).value
+    else:
+        code = map_exit(command, Outcome.CommandFailure).value
+    if _state_changed(snapshot, root_path):
+        sys.stdout.write(STATE_CHANGED_LINE + "\n")
+    return code
 
 
-def main(argv: list) -> int:
+_Request = _LogRequest | _LintRequest | _SearchRequest
+
+
+def _silence_stdout() -> None:
+    """Point stdout at the null device after a broken pipe.
+
+    The interpreter flushes stdout again at shutdown; with the
+    descriptor standing on the null device that flush cannot
+    raise, so no exception report follows a closed pipe
+    (R15-12). A stdout with no real descriptor, as a test
+    capture installs, needs no silencing.
+    """
+    try:
+        descriptor = sys.stdout.fileno()
+    except (OSError, ValueError):
+        return
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(devnull, descriptor)
+
+
+def main(argv: list[str]) -> int:
     """Entry point: parse in two passes, dispatch, map the exit.
 
     The signature stands as opening 3 fixes it: main takes the
-    argument list and returns an int.
+    argument list and returns an int. The flush of stdout
+    stands inside this wrapper so a closed stdout surfaces
+    here, as a BrokenPipeError, and is closed over in the form
+    of R15-12: the descriptor is silenced, no exception report
+    is printed, and the exit code is the run's own code from
+    the brief section 5.5 table, or the failure code where the
+    pipe broke before a code stood.
     """
+    code = ExitCode.Failure.value
+    try:
+        code = _main(argv)
+        sys.stdout.flush()
+    except BrokenPipeError:
+        _silence_stdout()
+    return code
+
+
+def _main(argv: list[str]) -> int:
+    """The dispatch body of main, under its broken pipe wrapper."""
     argv = list(argv)
     if argv and argv[0] in ("-h", "--help"):
         sys.stdout.write(GENERAL_HELP)
@@ -734,7 +870,7 @@ def main(argv: list) -> int:
         return ExitCode.Usage.value
     if command_name is None:
         sys.stderr.write(
-            "error: %s: wiki: usage: no command given\n" % (pre_root or ".")
+            f"error: {escape_value(pre_root or '.')}: wiki: usage: no command given\n"
         )
         return ExitCode.Usage.value
     command = CliCommand(command_name)
@@ -758,14 +894,20 @@ def main(argv: list) -> int:
         CliCommand.Search: _run_search,
     }
     try:
-        request = parsers[command](root, rest)
+        # The dispatch tables stand (Q-F17-02 route (c)): the
+        # two call sites cast to the named request types the
+        # tables pair, stating the pairing in type form.
+        request = cast(_Request, parsers[command](root, rest))
     except _UsageFault as fault:
         sys.stderr.write(fault.line + "\n")
         return map_exit(command, Outcome.UsageOrRefusal).value
     try:
-        return runners[command](request)
-    except Exception:  # noqa: BLE001 quirk: the internal failure boundary of the exit table; it writes one error line and returns the mapped exit code, and never prints a traceback
+        runner = cast(Callable[[_Request], int], runners[command])
+        return runner(request)
+    except Exception as exc:  # the internal failure boundary of the exit table: it writes one error line and returns the mapped exit code, and never prints a traceback
+        if isinstance(exc, BrokenPipeError):
+            raise
         sys.stderr.write(
-            "error: %s: %s: internal failure\n" % (request.root, command_name)
+            f"error: {escape_value(request.root)}: {command_name}: internal failure\n"
         )
         return map_exit(command, Outcome.InternalFailure).value

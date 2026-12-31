@@ -18,9 +18,21 @@ import os
 import pathlib
 import re
 
-from brainstew.frontmatter import MAX_PAGE_BYTES, Faulted, is_slug, parse_frontmatter, validate_date
+from brainstew.frontmatter import (
+    MAX_PAGE_BYTES,
+    Faulted,
+    Finding,
+    is_slug,
+    parse_frontmatter,
+    validate_date,
+)
 
 FOLDER_ORDER = ("sources", "entities", "concepts", "synthesis")
+
+# The most of an offending index line that parse_index holds in a
+# fault value (R15-06): a fixed prefix long enough to identify the
+# line, with a truncation mark, independent of the line length.
+FAULT_LINE_LIMIT = 200
 
 
 class PageType(enum.Enum):
@@ -30,19 +42,19 @@ class PageType(enum.Enum):
     Synthesis = "synthesis"
 
 
-TYPE_BY_VALUE = {
+TYPE_BY_VALUE: dict[str, PageType] = {
     "source": PageType.Source,
     "entity": PageType.Entity,
     "concept": PageType.Concept,
     "synthesis": PageType.Synthesis,
 }
-TYPE_BY_FOLDER = {
+TYPE_BY_FOLDER: dict[str, PageType] = {
     "sources": PageType.Source,
     "entities": PageType.Entity,
     "concepts": PageType.Concept,
     "synthesis": PageType.Synthesis,
 }
-FOLDER_BY_TYPE = {
+FOLDER_BY_TYPE: dict[PageType, str] = {
     PageType.Source: "sources",
     PageType.Entity: "entities",
     PageType.Concept: "concepts",
@@ -57,7 +69,7 @@ class IndexSection(enum.Enum):
     Synthesis = "Synthesis"
 
 
-SECTION_BY_HEADING = {
+SECTION_BY_HEADING: dict[str, IndexSection] = {
     "Sources": IndexSection.Sources,
     "Entities": IndexSection.Entities,
     "Concepts": IndexSection.Concepts,
@@ -88,13 +100,13 @@ class Oversize:
     size: int
 
     @property
-    def size_bytes(self):
+    def size_bytes(self) -> int:
         return self.size
 
 
 @dataclasses.dataclass(frozen=True)
 class FrontmatterFaulted:
-    findings: tuple
+    findings: tuple[Finding, ...]
 
 
 ReadState = Read | Unreadable | Oversize | FrontmatterFaulted
@@ -108,14 +120,14 @@ class PageRecord:
     folder_type: PageType
     title: str
     summary: str
-    sources: tuple
+    sources: tuple[str, ...]
     updated: datetime.date
-    tags: tuple
+    tags: tuple[str, ...]
     body: str
-    links: tuple
-    link_sections: tuple
-    as_of_dates: tuple
-    invalid_as_of_texts: tuple
+    links: tuple[str, ...]
+    link_sections: tuple[int, ...]
+    as_of_dates: tuple[datetime.date, ...]
+    invalid_as_of_texts: tuple[str, ...]
     read_state: ReadState
 
 
@@ -132,14 +144,16 @@ PageValue = PageRecord | FaultedPage
 
 @dataclasses.dataclass(frozen=True)
 class PageSet:
-    pages: tuple
-    skipped: tuple
-    stray: tuple
+    pages: tuple[PageValue, ...]
+    skipped: tuple[str, ...]
+    stray: tuple[str, ...]
     stray_markdown_count: int
     stray_other_count: int
     unreadable_count: int
     skipped_count: int
     schema_name: str
+    schema_failure: str | None = None
+    file_states: tuple[tuple[str, int, int], ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -152,9 +166,9 @@ class IndexEntry:
 @dataclasses.dataclass(frozen=True)
 class IndexParse:
     wiki_name: str
-    headings: tuple
-    entries: tuple
-    faults: tuple
+    headings: tuple[tuple[int, str], ...]
+    entries: tuple[IndexEntry, ...]
+    faults: tuple[str, ...]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -182,8 +196,8 @@ _AS_OF = re.compile(r"as of ([0-9]{4}-[0-9]{2}-[0-9]{2})")
 _LINK = re.compile(r"\[\[([^\]]*)\]\]")
 
 
-def _strip_code_spans(line):
-    out = []
+def _strip_code_spans(line: str) -> str:
+    out: list[str] = []
     index = 0
     length = len(line)
     while index < length:
@@ -203,17 +217,21 @@ def _strip_code_spans(line):
     return "".join(out)
 
 
-def _scan_body(body):
+def _scan_body(
+    body: str,
+) -> tuple[
+    tuple[str, ...], tuple[int, ...], tuple[datetime.date, ...], tuple[str, ...]
+]:
     """Return links, link sections, valid as-of dates, invalid texts.
 
     Code fence lines toggle the fenced state, and code span text on
     a line is removed before scanning, so example text inside code
     stands as no link and no stamp.
     """
-    links = []
-    sections = []
-    valid = []
-    invalid = []
+    links: list[str] = []
+    sections: list[int] = []
+    valid: list[datetime.date] = []
+    invalid: list[str] = []
     section = 0
     in_fence = False
     for raw_line in body.split("\n"):
@@ -241,33 +259,37 @@ def _scan_body(body):
     return tuple(links), tuple(sections), tuple(valid), tuple(invalid)
 
 
-def extract_links(body):
+def extract_links(body: str) -> tuple[str, ...]:
     """Return the body links in order, duplicates kept, code excluded."""
     links, _sections, _valid, _invalid = _scan_body(body)
     return links
 
 
-def extract_as_of(body):
+def extract_as_of(body: str) -> tuple[tuple[datetime.date, ...], tuple[str, ...]]:
     """Return the valid as-of stamps and the invalid stamp texts."""
     _links, _sections, valid, invalid = _scan_body(body)
     return (valid, invalid)
 
 
-def parse_index(text):
+def parse_index(text: str | bytes) -> IndexParse:
     """Parse one index text into an IndexParse value."""
     if isinstance(text, bytes):
         try:
             text = text.decode("utf-8")
         except UnicodeDecodeError as exc:
-            raise ValueError("the index text is not valid UTF-8: " + str(exc)) from exc
-    if text.startswith("\ufeff"):
-        text = text[1:]
+            return IndexParse(
+                wiki_name="",
+                headings=(),
+                entries=(),
+                faults=("the index text is not valid UTF-8: " + str(exc),),
+            )
+    text = text.removeprefix("\ufeff")
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     wiki_name = ""
-    headings = []
-    entries = []
-    faults = []
-    current_section = None
+    headings: list[tuple[int, str]] = []
+    entries: list[IndexEntry] = []
+    faults: list[str] = []
+    current_section: IndexSection | None = None
     lines = text.split("\n")
     for position, line in enumerate(lines):
         if line.strip() == "":
@@ -296,7 +318,9 @@ def parse_index(text):
                 )
             )
             continue
-        faults.append(line)
+        faults.append(
+            line[:FAULT_LINE_LIMIT] + "..." if len(line) > FAULT_LINE_LIMIT else line
+        )
     return IndexParse(
         wiki_name=wiki_name,
         headings=tuple(headings),
@@ -305,7 +329,7 @@ def parse_index(text):
     )
 
 
-def resolve_root(path):
+def resolve_root(path: pathlib.Path) -> RootResult:
     """Resolve one wiki root, refusing in the opening 21 form.
 
     This construction walks only the root itself and the parts at
@@ -335,12 +359,12 @@ def resolve_root(path):
     return Resolved(root=root_text)
 
 
-def _schema_name(root):
+def _schema_name(root: pathlib.Path) -> str:
     name, _failure = _schema_name_read(root)
     return name
 
 
-def _schema_name_read(root):
+def _schema_name_read(root: pathlib.Path) -> tuple[str, str | None]:
     """Return the schema name and a failure text.
 
     The failure text stands as None where the schema file reads
@@ -355,24 +379,27 @@ def _schema_name_read(root):
     except (OSError, UnicodeDecodeError) as exc:
         return "", "the schema file could not be read: " + str(exc)
     text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = text.removeprefix("\ufeff")
     first_lines = text.split("\n")
     if first_lines and first_lines[0].startswith("# "):
         return first_lines[0][2:].strip(), None
     return "", None
 
 
-def _is_protocol_temp(path):
+def _is_protocol_temp(path: pathlib.Path) -> bool:
     name = path.name
     return name.startswith(".") and name.endswith(".tmp")
 
 
-def discover_pages(root):
+def discover_pages(root: pathlib.Path) -> PageSet:
     """Discover the pages under one wiki root into one PageSet."""
     root = pathlib.Path(root)
     wiki = root / "wiki"
-    pages = []
-    skipped = []
-    taken = set()
+    pages: list[PageValue] = []
+    skipped: list[str] = []
+    folder_strays: list[str] = []
+    file_states: list[tuple[str, int, int]] = []
+    taken: set[pathlib.Path] = set()
     if wiki.is_dir() and not os.path.islink(wiki):
         for folder_name in FOLDER_ORDER:
             folder_type = TYPE_BY_FOLDER[folder_name]
@@ -392,35 +419,99 @@ def discover_pages(root):
                     skipped.append(str(entry))
                     continue
                 if entry.is_dir():
+                    if entry.name.endswith(".md"):
+                        folder_strays.append(str(entry))
                     continue
                 if not entry.name.endswith(".md"):
                     continue
                 slug = entry.name[:-3]
                 taken.add(entry)
+                if not entry.is_file():
+                    pages.append(
+                        FaultedPage(
+                            slug=slug,
+                            path=str(entry),
+                            page_type=folder_type,
+                            read_state=Unreadable(
+                                reason="the page file is not a regular file"
+                            ),
+                        )
+                    )
+                    continue
                 try:
-                    size = entry.stat().st_size
+                    entry_stat = entry.stat()
+                    size = entry_stat.st_size
+                    file_states.append((str(entry), size, entry_stat.st_mtime_ns))
                 except OSError as exc:
-                    pages.append(FaultedPage(slug=slug, path=str(entry), page_type=folder_type, read_state=Unreadable(reason="the page file could not be stated: " + str(exc))))
+                    pages.append(
+                        FaultedPage(
+                            slug=slug,
+                            path=str(entry),
+                            page_type=folder_type,
+                            read_state=Unreadable(
+                                reason="the page file could not be stated: " + str(exc)
+                            ),
+                        )
+                    )
                     continue
                 if size > MAX_PAGE_BYTES:
-                    pages.append(FaultedPage(slug=slug, path=str(entry), page_type=folder_type, read_state=Oversize(size=size)))
+                    pages.append(
+                        FaultedPage(
+                            slug=slug,
+                            path=str(entry),
+                            page_type=folder_type,
+                            read_state=Oversize(size=size),
+                        )
+                    )
                     continue
                 try:
                     data = entry.read_bytes()
                 except OSError as exc:
-                    pages.append(FaultedPage(slug=slug, path=str(entry), page_type=folder_type, read_state=Unreadable(reason="the page file could not be read: " + str(exc))))
+                    pages.append(
+                        FaultedPage(
+                            slug=slug,
+                            path=str(entry),
+                            page_type=folder_type,
+                            read_state=Unreadable(
+                                reason="the page file could not be read: " + str(exc)
+                            ),
+                        )
+                    )
                     continue
                 if len(data) > MAX_PAGE_BYTES:
-                    pages.append(FaultedPage(slug=slug, path=str(entry), page_type=folder_type, read_state=Oversize(size=len(data))))
+                    pages.append(
+                        FaultedPage(
+                            slug=slug,
+                            path=str(entry),
+                            page_type=folder_type,
+                            read_state=Oversize(size=len(data)),
+                        )
+                    )
                     continue
                 try:
                     text = data.decode("utf-8")
                 except UnicodeDecodeError as exc:
-                    pages.append(FaultedPage(slug=slug, path=str(entry), page_type=folder_type, read_state=Unreadable(reason="the page file is not valid UTF-8: " + str(exc))))
+                    pages.append(
+                        FaultedPage(
+                            slug=slug,
+                            path=str(entry),
+                            page_type=folder_type,
+                            read_state=Unreadable(
+                                reason="the page file is not valid UTF-8: " + str(exc)
+                            ),
+                        )
+                    )
                     continue
                 result = parse_frontmatter(text)
                 if isinstance(result, Faulted):
-                    pages.append(FaultedPage(slug=slug, path=str(entry), page_type=folder_type, read_state=FrontmatterFaulted(findings=result.findings)))
+                    pages.append(
+                        FaultedPage(
+                            slug=slug,
+                            path=str(entry),
+                            page_type=folder_type,
+                            read_state=FrontmatterFaulted(findings=result.findings),
+                        )
+                    )
                     continue
                 links, link_sections, valid, invalid = _scan_body(result.body)
                 pages.append(
@@ -442,12 +533,14 @@ def discover_pages(root):
                         read_state=Read(),
                     )
                 )
-    strays = []
+    strays: list[str] = list(folder_strays)
     if wiki.is_dir() and not os.path.islink(wiki):
         tying = {wiki / "index.md", wiki / "log.md"}
         for dirpath, dirnames, filenames in os.walk(wiki):
             dirnames[:] = sorted(
-                name for name in dirnames if not os.path.islink(pathlib.Path(dirpath) / name)
+                name
+                for name in dirnames
+                if not os.path.islink(pathlib.Path(dirpath) / name)
             )
             for name in sorted(filenames):
                 candidate = pathlib.Path(dirpath) / name
@@ -461,8 +554,15 @@ def discover_pages(root):
                     continue
                 strays.append(str(candidate))
     schema_name, schema_failure = _schema_name_read(root)
-    if schema_failure is not None:
-        skipped.append(str(root / "AGENTS.md"))
+    schema_file = root / "AGENTS.md"
+    try:
+        schema_stat = schema_file.stat()
+    except OSError:
+        schema_stat = None
+    if schema_stat is not None:
+        file_states.append(
+            (str(schema_file), schema_stat.st_size, schema_stat.st_mtime_ns)
+        )
     stray_markdown = sum(1 for item in strays if item.endswith(".md"))
     unreadable = sum(1 for page in pages if isinstance(page, FaultedPage))
     return PageSet(
@@ -474,4 +574,23 @@ def discover_pages(root):
         unreadable_count=unreadable,
         skipped_count=len(skipped),
         schema_name=schema_name,
+        schema_failure=schema_failure,
+        file_states=tuple(file_states),
     )
+
+
+def state_changed_during_run(page_set: PageSet) -> bool:
+    """Stat only end of run comparison over the recorded file states.
+
+    Returns True where any file discovery recorded at its read now
+    stands missing, or with a different size or modification time,
+    in the form brief section 11 states for the point of use signal.
+    """
+    for path, size, mtime_ns in page_set.file_states:
+        try:
+            current = os.stat(path)
+        except OSError:
+            return True
+        if current.st_size != size or current.st_mtime_ns != mtime_ns:
+            return True
+    return False

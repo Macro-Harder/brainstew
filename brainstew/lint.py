@@ -25,16 +25,18 @@ on the lint module and stand the dependency on its head.
 The log checks LG01, LG02, LG03, and LO01 consume the one log
 parser of brainstew/log.py through the LogResult value this
 module is handed (opening 9); no second log grammar stands
-here. The reading of the date order fault stands as this seat
-recorded it in its first sitting: the parser reports a date
-order fault as an LG02 finding whose fault text states that
-the entry date is earlier than the date of the entry before
-it, and this module turns that stated fault into its LO01
-finding. LG01 findings, and LG02 findings of any other stated
-fault, pass through under their own codes.
+here. Date order is this module's own check, LO01, over the
+parsed entries in file order: the parser returns a date order
+faulted log as a Parsed result (Step 15, R15-01), and this
+module reports an entry whose date is earlier than the date
+of the entry before it under LO01, in the fault text form the
+parser's former LG02 statement carried. A Malformed result's
+findings pass through under their own codes, with a stated
+date order fault among them still turned into LO01.
 """
 
 import dataclasses
+import datetime
 import enum
 import pathlib
 import re
@@ -47,23 +49,43 @@ from brainstew.frontmatter import (
     WikiLocation,
     is_slug,
 )
-from brainstew.log import Malformed, Parsed
+from brainstew.log import LogResult, Malformed, Parsed
 from brainstew.pages import (
     FaultedPage,
     FrontmatterFaulted,
+    IndexEntry,
+    IndexParse,
     IndexSection,
     Oversize,
     PageRecord,
+    PageSet,
+    PageValue,
     Unreadable,
     extract_links,
+    state_changed_during_run,
 )
 
 CODE_ORDER = (
-    CheckCode.FM01, CheckCode.FM02, CheckCode.TY01, CheckCode.DU01,
-    CheckCode.SY01, CheckCode.LK01, CheckCode.OR01, CheckCode.IX01,
-    CheckCode.IX02, CheckCode.IX03, CheckCode.LG01, CheckCode.LG02,
-    CheckCode.LG03, CheckCode.SR01, CheckCode.SL01, CheckCode.AS01,
-    CheckCode.SD01, CheckCode.LO01, CheckCode.DP01, CheckCode.CV01,
+    CheckCode.FM01,
+    CheckCode.FM02,
+    CheckCode.TY01,
+    CheckCode.DU01,
+    CheckCode.SY01,
+    CheckCode.LK01,
+    CheckCode.OR01,
+    CheckCode.IX01,
+    CheckCode.IX02,
+    CheckCode.IX03,
+    CheckCode.LG01,
+    CheckCode.LG02,
+    CheckCode.LG03,
+    CheckCode.SR01,
+    CheckCode.SL01,
+    CheckCode.AS01,
+    CheckCode.SD01,
+    CheckCode.LO01,
+    CheckCode.DP01,
+    CheckCode.CV01,
 )
 _CODE_RANK = {code: rank for rank, code in enumerate(CODE_ORDER)}
 WARNING_CODES = frozenset(
@@ -114,12 +136,12 @@ class Coverage:
     brief section 5.7 standing under the figure in the report.
     """
 
-    per_page: tuple
+    per_page: tuple[PageCoverage, ...]
     total_cited: int
     total_counted: int
 
     @property
-    def total(self):
+    def total(self) -> tuple[int, int]:
         return (self.total_cited, self.total_counted)
 
 
@@ -127,8 +149,9 @@ class Coverage:
 class LintResult:
     """The one return value of run_lint (plan section 3.3)."""
 
-    findings: tuple
+    findings: tuple[Finding, ...]
     coverage: Coverage
+    state_changed: bool = False
 
 
 # ----------------------------------------------------------------
@@ -181,18 +204,16 @@ def _dot_ends_sentence(text: str, index: int) -> bool:
     while word_start > 0 and text[word_start - 1].isalpha():
         word_start -= 1
     word = text[word_start:index]
-    rest = text[index + 1:]
-    if (
+    rest = text[index + 1 :]
+    return not (
         _TITLE_ABBREVIATION.match(word)
         and rest.startswith(" ")
         and len(rest) > 1
         and rest[1].isupper()
-    ):
-        return False
-    return True
+    )
 
 
-def _split_sentences(text: str) -> list:
+def _split_sentences(text: str) -> list[str]:
     units = []
     start = 0
     index = 0
@@ -203,14 +224,14 @@ def _split_sentences(text: str) -> list:
             if char == "." and not _dot_ends_sentence(text, index):
                 index += 1
                 continue
-            rest = text[index + 1:]
+            rest = text[index + 1 :]
             if rest.strip() == "":
-                units.append(text[start: index + 1].strip())
+                units.append(text[start : index + 1].strip())
                 start = length
                 index = length
                 break
             if rest[0] == " " and len(rest) > 1 and rest[1].isupper():
-                units.append(text[start: index + 1].strip())
+                units.append(text[start : index + 1].strip())
                 start = index + 1
                 index = start
                 continue
@@ -221,7 +242,7 @@ def _split_sentences(text: str) -> list:
     return [unit for unit in units if unit]
 
 
-def split_claim_units(body: str) -> tuple:
+def split_claim_units(body: str) -> tuple[str, ...]:
     """Split a page body into its claim units (opening 11).
 
     The counted text is the body only, excluding headings, code
@@ -233,7 +254,7 @@ def split_claim_units(body: str) -> tuple:
     """
     text = body.replace("\r\n", "\n").replace("\r", "\n")
     units = []
-    paragraph = []
+    paragraph: list[str] = []
 
     def flush() -> None:
         if paragraph:
@@ -295,7 +316,13 @@ def _unit_is_cited(unit: str, page: PageRecord) -> bool:
 # ----------------------------------------------------------------
 
 
-def run_lint(page_set, index, log, mode, schema_name: str) -> LintResult:
+def run_lint(
+    page_set: PageSet,
+    index: IndexParse,
+    log: LogResult,
+    mode: LintMode,
+    schema_name: str,
+) -> LintResult:
     """Run the full lint check set over one loaded wiki.
 
     page_set is the one PageSet of the run, index its IndexParse,
@@ -326,7 +353,13 @@ def run_lint(page_set, index, log, mode, schema_name: str) -> LintResult:
     collected = []
     sequence = [0]
 
-    def emit(group: int, code, severity, location, fault_text: str) -> None:
+    def emit(
+        group: int,
+        code: CheckCode,
+        severity: Severity,
+        location: PageLocation | WikiLocation,
+        fault_text: str,
+    ) -> None:
         collected.append(
             (
                 group,
@@ -342,10 +375,8 @@ def run_lint(page_set, index, log, mode, schema_name: str) -> LintResult:
         )
         sequence[0] += 1
 
-    def emit_page(page, code, fault_text: str) -> None:
-        severity = (
-            Severity.Warning if code in WARNING_CODES else Severity.Error
-        )
+    def emit_page(page: PageValue, code: CheckCode, fault_text: str) -> None:
+        severity = Severity.Warning if code in WARNING_CODES else Severity.Error
         emit(
             page_group[id(page)],
             code,
@@ -355,9 +386,29 @@ def run_lint(page_set, index, log, mode, schema_name: str) -> LintResult:
         )
 
     all_slugs_lower = {page.slug.lower() for page in pages}
-    entries_by_slug = {}
+    entries_by_slug: dict[str, list[IndexEntry]] = {}
     for entry in index.entries:
         entries_by_slug.setdefault(entry.slug.lower(), []).append(entry)
+
+    # Incoming body links and source listings, counted once over
+    # the whole page set (R15-14): for each lowered slug, the
+    # number of pages that link to it in a body, and the number
+    # of pages that list it as a non raw source entry. The per
+    # page OR01 check below reads these two counts and subtracts
+    # the page's own contribution, which is the "other page"
+    # form of brief section 5.7, instead of rescanning the whole
+    # page set for every page.
+    link_counts: dict[str, int] = {}
+    source_counts: dict[str, int] = {}
+    for other in pages:
+        if not isinstance(other, PageRecord):
+            continue
+        for lowered in {link.lower() for link in other.links}:
+            link_counts[lowered] = link_counts.get(lowered, 0) + 1
+        for lowered in {
+            source.lower() for source in other.sources if not source.startswith("raw/")
+        }:
+            source_counts[lowered] = source_counts.get(lowered, 0) + 1
 
     # Per page checks over the read pages, and the read fault
     # findings of the faulted pages.
@@ -378,14 +429,14 @@ def run_lint(page_set, index, log, mode, schema_name: str) -> LintResult:
                 emit_page(
                     page,
                     CheckCode.FM02,
-                    "page file is %d bytes, over the 1000000 byte "
-                    "limit, and was not read as a page" % state.size,
+                    f"page file is {state.size} bytes, over the "
+                    "1000000 byte limit, and was not read as a page",
                 )
             elif isinstance(state, Unreadable):
                 emit_page(
                     page,
                     CheckCode.FM02,
-                    "page file could not be read: %s" % state.reason,
+                    f"page file could not be read: {state.reason}",
                 )
             else:
                 emit_page(
@@ -397,8 +448,8 @@ def run_lint(page_set, index, log, mode, schema_name: str) -> LintResult:
                 emit_page(
                     page,
                     CheckCode.SL01,
-                    "page file stem %s is not a slug in the brief "
-                    "section 5.3 form" % page.slug,
+                    f"page file stem {page.slug} is not a slug in "
+                    "the brief section 5.3 form",
                 )
             coverage_rows.append(PageCoverage(slug=page.slug, cited=0, counted=0))
             continue
@@ -408,9 +459,9 @@ def run_lint(page_set, index, log, mode, schema_name: str) -> LintResult:
             emit_page(
                 page,
                 CheckCode.SL01,
-                "page file stem %s is not a slug in the brief "
-                "section 5.3 form, naming the file %s"
-                % (page.slug, page.path),
+                f"page file stem {page.slug} is not a slug in "
+                "the brief section 5.3 form, naming the file "
+                f"{page.path}",
             )
             coverage_rows.append(PageCoverage(slug=page.slug, cited=0, counted=0))
             continue
@@ -418,8 +469,8 @@ def run_lint(page_set, index, log, mode, schema_name: str) -> LintResult:
             emit_page(
                 page,
                 CheckCode.TY01,
-                "page type %s does not match its folder type %s"
-                % (page.page_type.value, page.folder_type.value),
+                f"page type {page.page_type.value} does not match "
+                f"its folder type {page.folder_type.value}",
             )
         broken = []
         for link in page.links:
@@ -429,16 +480,25 @@ def run_lint(page_set, index, log, mode, schema_name: str) -> LintResult:
             emit_page(
                 page,
                 CheckCode.LK01,
-                "body link [[%s]] names no page in the wiki" % link,
+                f"body link [[{link}]] names no page in the wiki",
             )
-        incoming = False
-        for other in pages:
-            if other is page or not isinstance(other, PageRecord):
-                continue
-            if page.slug.lower() in {link.lower() for link in other.links}:
-                incoming = True
-                break
-        if not incoming:
+        # OR01, both limbs of brief section 5.7: no other page
+        # links to this page in a body, and no other page lists
+        # it in its sources as a source page for a raw file. The
+        # counts above include this page's own contribution,
+        # which is subtracted here, so a self link or a self
+        # listing does not defeat the warning.
+        lowered_slug = page.slug.lower()
+        incoming_count = link_counts.get(lowered_slug, 0)
+        if lowered_slug in {link.lower() for link in page.links}:
+            incoming_count -= 1
+        listed_count = source_counts.get(lowered_slug, 0)
+        if any(
+            source.lower() == lowered_slug and not source.startswith("raw/")
+            for source in page.sources
+        ):
+            listed_count -= 1
+        if incoming_count <= 0 and listed_count <= 0:
             emit_page(
                 page,
                 CheckCode.OR01,
@@ -452,29 +512,28 @@ def run_lint(page_set, index, log, mode, schema_name: str) -> LintResult:
                     emit_page(
                         page,
                         CheckCode.SR01,
-                        "sources entry %s names no file standing "
-                        "under raw/" % source,
+                        f"sources entry {source} names no file standing under raw/",
                     )
             elif source.lower() == page.slug.lower():
                 emit_page(
                     page,
                     CheckCode.SR01,
-                    "sources entry %s names the page itself, and a "
-                    "page is not a source for itself" % source,
+                    f"sources entry {source} names the page itself, "
+                    "and a page is not a source for itself",
                 )
             elif source.lower() not in all_slugs_lower:
                 emit_page(
                     page,
                     CheckCode.SR01,
-                    "sources entry %s names no page in the wiki" % source,
+                    f"sources entry {source} names no page in the wiki",
                 )
         for stamp_text in page.invalid_as_of_texts:
             emit_page(
                 page,
                 CheckCode.AS01,
-                "as of stamp %s is not a real calendar date" % stamp_text,
+                f"as of stamp {stamp_text} is not a real calendar date",
             )
-        seen_sections = {}
+        seen_sections: dict[tuple[int, str], int] = {}
         for link, section in zip(page.links, page.link_sections):
             key = (section, link.lower())
             seen_sections[key] = seen_sections.get(key, 0) + 1
@@ -486,8 +545,8 @@ def run_lint(page_set, index, log, mode, schema_name: str) -> LintResult:
                 emit_page(
                     page,
                     CheckCode.DP01,
-                    "slug %s is linked more than once within one "
-                    "section of this page body" % link,
+                    f"slug {link} is linked more than once within "
+                    "one section of this page body",
                 )
         own_entries = entries_by_slug.get(page.slug.lower(), [])
         if own_entries:
@@ -510,12 +569,12 @@ def run_lint(page_set, index, log, mode, schema_name: str) -> LintResult:
             emit_page(
                 page,
                 CheckCode.CV01,
-                "%d of %d claim units on this page carry no citation"
-                % (len(units) - cited, len(units)),
+                f"{len(units) - cited} of {len(units)} claim units "
+                "on this page carry no citation",
             )
 
     # Duplicate slugs, at wiki level (brief section 5.5 grouping).
-    by_lower = {}
+    by_lower: dict[str, list[str]] = {}
     for page in pages:
         by_lower.setdefault(page.slug.lower(), []).append(page.slug)
     for lowered, slugs in by_lower.items():
@@ -525,18 +584,24 @@ def run_lint(page_set, index, log, mode, schema_name: str) -> LintResult:
                 CheckCode.DU01,
                 Severity.Error,
                 WikiLocation(),
-                "duplicate slug %s stands on %d pages, compared "
-                "case insensitively" % (lowered, len(slugs)),
+                f"duplicate slug {lowered} stands on {len(slugs)} "
+                "pages, compared case insensitively",
             )
 
     # Skipped symlinked files and folders, as SY01 warnings.
+    # An entry naming the schema file AGENTS.md is not a skipped
+    # symlinked page file or folder and is not reported here:
+    # the schema fault stands in its own IX01 form in the index
+    # checks below (R15-03).
     for skipped_path in page_set.skipped:
+        if pathlib.Path(skipped_path).name == "AGENTS.md":
+            continue
         emit(
             wiki_group,
             CheckCode.SY01,
             Severity.Warning,
             WikiLocation(),
-            "skipped symlinked page file or folder: %s" % skipped_path,
+            f"skipped symlinked page file or folder: {skipped_path}",
         )
 
     # Index checks.
@@ -548,14 +613,35 @@ def run_lint(page_set, index, log, mode, schema_name: str) -> LintResult:
             WikiLocation(),
             "the index title line is missing",
         )
+    elif page_set.schema_failure is not None:
+        # R15-03: a schema file that could not be read is reported
+        # in its own form, carrying the recorded failure text,
+        # never as a name disagreement against an empty name.
+        emit(
+            wiki_group,
+            CheckCode.IX01,
+            Severity.Error,
+            WikiLocation(),
+            page_set.schema_failure,
+        )
+    elif schema_name == "":
+        emit(
+            wiki_group,
+            CheckCode.IX01,
+            Severity.Error,
+            WikiLocation(),
+            "no schema name stands from the schema file AGENTS.md, "
+            "so the index name cannot be checked against the "
+            "schema name",
+        )
     elif index.wiki_name != schema_name:
         emit(
             wiki_group,
             CheckCode.IX01,
             Severity.Error,
             WikiLocation(),
-            "index name %s does not agree with the schema name %s"
-            % (index.wiki_name, schema_name),
+            f"index name {index.wiki_name} does not agree with "
+            f"the schema name {schema_name}",
         )
     for fault_line in index.faults:
         emit(
@@ -563,7 +649,7 @@ def run_lint(page_set, index, log, mode, schema_name: str) -> LintResult:
             CheckCode.IX01,
             Severity.Error,
             WikiLocation(),
-            "index line stands in no known form: %s" % fault_line,
+            f"index line stands in no known form: {fault_line}",
         )
     for page in pages:
         if not is_slug(page.slug):
@@ -573,16 +659,15 @@ def run_lint(page_set, index, log, mode, schema_name: str) -> LintResult:
             emit_page(
                 page,
                 CheckCode.IX01,
-                "page stands in the page set and is not listed "
-                "in the index",
+                "page stands in the page set and is not listed in the index",
             )
             continue
         if len(own_entries) > 1:
             emit_page(
                 page,
                 CheckCode.IX01,
-                "page is listed %d times in the index, not "
-                "exactly once" % len(own_entries),
+                f"page is listed {len(own_entries)} times in the "
+                "index, not exactly once",
             )
         expected_section = _SECTION_BY_TYPE.get(page.page_type)
         if (
@@ -593,9 +678,9 @@ def run_lint(page_set, index, log, mode, schema_name: str) -> LintResult:
             emit_page(
                 page,
                 CheckCode.IX01,
-                "page is listed under the index heading %s, not "
-                "under its type heading %s"
-                % (own_entries[0].section.value, expected_section.value),
+                "page is listed under the index heading "
+                f"{own_entries[0].section.value}, not under its "
+                f"type heading {expected_section.value}",
             )
     for entry in index.entries:
         if entry.slug.lower() not in all_slugs_lower:
@@ -604,7 +689,7 @@ def run_lint(page_set, index, log, mode, schema_name: str) -> LintResult:
                 CheckCode.IX02,
                 Severity.Error,
                 WikiLocation(),
-                "index entry names the unknown slug %s" % entry.slug,
+                f"index entry names the unknown slug {entry.slug}",
             )
     expected_headings = (
         (2, "Sources"),
@@ -628,8 +713,7 @@ def run_lint(page_set, index, log, mode, schema_name: str) -> LintResult:
         for fault in log.findings:
             if (
                 fault.code is CheckCode.LG02
-                and "earlier than the date of the entry before it"
-                in fault.fault_text
+                and "earlier than the date of the entry before it" in fault.fault_text
             ):
                 emit(
                     wiki_group,
@@ -647,31 +731,51 @@ def run_lint(page_set, index, log, mode, schema_name: str) -> LintResult:
                     fault.fault_text,
                 )
     elif isinstance(log, Parsed):
+        # LO01, date order over the parsed entries in file order
+        # (R15-01): an entry dated earlier than the entry before
+        # it is reported here, in the form the parser's former
+        # LG02 statement carried.
+        previous_date: datetime.date | None = None
+        for log_entry in log.entries:
+            if previous_date is not None and log_entry.date < previous_date:
+                emit(
+                    wiki_group,
+                    CheckCode.LO01,
+                    Severity.Error,
+                    WikiLocation(),
+                    f"log entry date {log_entry.date.isoformat()} is "
+                    "earlier than the date of the entry before it",
+                )
+            previous_date = log_entry.date
         body_text = "\n".join(
             line for entry in log.entries for line in entry.body_lines
         )
+        # LG03 naming, read off two token sets built once over
+        # the whole log body text (R15-14), instead of one regex
+        # search of the whole text per page. A slug stands named
+        # exactly when it stands as a whole token of slug
+        # characters, which is the boundary form the former
+        # regex read; a page path stands named when it stands as
+        # a whole token of path characters, the delimited form
+        # log entry bodies name paths in, with a sentence final
+        # full stop read as a delimiter and not as part of the
+        # path.
+        named_slugs = set(re.findall(r"[A-Za-z0-9-]+", body_text.lower()))
+        named_paths = set()
+        for token in re.findall(r"[A-Za-z0-9/._-]+", body_text):
+            named_paths.add(token)
+            named_paths.add(token.rstrip("."))
         for page in pages:
             if not is_slug(page.slug):
                 continue
             if page.slug.lower() not in entries_by_slug:
                 continue
-            named = (
-                re.search(
-                    r"(?<![A-Za-z0-9-])"
-                    + re.escape(page.slug)
-                    + r"(?![A-Za-z0-9-])",
-                    body_text,
-                    flags=re.IGNORECASE,
-                )
-                is not None
-                or page.path in body_text
-            )
+            named = page.slug.lower() in named_slugs or page.path in named_paths
             if not named:
                 emit_page(
                     page,
                     CheckCode.LG03,
-                    "no log entry body names this page by its slug "
-                    "or by its file path",
+                    "no log entry body names this page by its slug or by its file path",
                 )
 
     collected.sort(key=lambda item: (item[0], item[1], item[2]))
@@ -681,4 +785,13 @@ def run_lint(page_set, index, log, mode, schema_name: str) -> LintResult:
         total_cited=sum(row.cited for row in coverage_rows),
         total_counted=sum(row.counted for row in coverage_rows),
     )
-    return LintResult(findings=findings, coverage=coverage)
+    # R15-11: the end of run stat only comparison over the
+    # state discovery recorded, in the form brief section 11
+    # states. The outcome rides on the result for the command
+    # line module's reporting line; the exit form of the run is
+    # unchanged by it.
+    return LintResult(
+        findings=findings,
+        coverage=coverage,
+        state_changed=state_changed_during_run(page_set),
+    )

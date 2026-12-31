@@ -413,3 +413,50 @@ def test_negative_n_and_bad_op_are_usage_faults_at_exit_2(tmp_path):
     assert negative.returncode == 2, negative.stdout + negative.stderr
     bad_op = run_log(root, "--op", "edit")
     assert bad_op.returncode == 2, bad_op.stdout + bad_op.stderr
+
+
+# ----------------------------------------------------------------
+# Step 15 round 1 cures, brainstew-fix-16 (log.py items)
+# ----------------------------------------------------------------
+
+def test_date_order_faulted_log_returns_entries_in_file_order(tmp_path):
+    # R15-01: date order is lint's LO01 check, not a log grammar
+    # fault, so a log whose only fault is date order reads its
+    # entries through the log command, in file order.
+    entries = [
+        {"date": "2026-01-03", "op": "lint", "title": "Later first",
+         "body_lines": ["- Checked."]},
+        {"date": "2026-01-01", "op": "lint", "title": "Earlier second",
+         "body_lines": ["- Checked again."]},
+    ]
+    root = make_wiki(tmp_path, log_text_of(entries))
+    result = run_log(root)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert headings_of(result.stdout) == [
+        "## [2026-01-03] lint | Later first",
+        "## [2026-01-01] lint | Earlier second",
+    ]
+
+
+def test_bom_log_returns_its_entries(tmp_path):
+    # R15-13: a leading byte order mark stands accepted by the log
+    # grammar, as it is by the page and index grammars.
+    root = make_wiki(tmp_path, "\ufeff" + log_text_of(SAMPLE))
+    result = run_log(root)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(parse_entries(result.stdout)) == len(SAMPLE)
+
+
+def test_oversize_damaged_log_line_fault_text_is_bounded(tmp_path):
+    # R15-06, the log.py part: a damaged log line of 100,000
+    # characters must not produce a lint report of that size; the
+    # LG01 finding carries a bounded excerpt of the line.
+    damaged = "x" * 100000
+    root = make_wiki(tmp_path, damaged + "\n" + log_text_of(SAMPLE))
+    argv = [sys.executable, "-m", "brainstew", "lint",
+            "--root", str(root)]
+    result = subprocess.run(argv, cwd=str(BUILD_ROOT),
+                            capture_output=True, text=True, timeout=30)
+    assert "LG01" in result.stdout, result.stdout + result.stderr
+    assert damaged not in result.stdout
+    assert len(result.stdout) < 10000, len(result.stdout)

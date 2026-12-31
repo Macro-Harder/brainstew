@@ -72,7 +72,7 @@ class _ValueProblem(Exception):
     """Internal signal carrying the wording for one bad value."""
 
 
-def validate_date(value):
+def validate_date(value: object) -> datetime.date | None:
     """Give back a datetime.date when value names a genuine day.
 
     The accepted shape is four digits, a dash, two digits, a dash,
@@ -90,11 +90,11 @@ def validate_date(value):
         return None
 
 
-def _lower_letter(symbol):
+def _lower_letter(symbol: str) -> bool:
     return symbol.isalpha() and symbol.islower()
 
 
-def is_slug(value):
+def is_slug(value: object) -> bool:
     """Tell whether value fits the slug shape used for page names."""
     if not isinstance(value, str) or value == "":
         return False
@@ -104,12 +104,11 @@ def is_slug(value):
     if not (_lower_letter(tail) or tail.isdigit()):
         return False
     return all(
-        _lower_letter(symbol) or symbol.isdigit() or symbol == "-"
-        for symbol in value
+        _lower_letter(symbol) or symbol.isdigit() or symbol == "-" for symbol in value
     )
 
 
-def is_raw_path(value):
+def is_raw_path(value: object) -> bool:
     """Tell whether value points at one raw folder leaf file."""
     if not isinstance(value, str):
         return False
@@ -121,12 +120,11 @@ def is_raw_path(value):
     if not (leaf[0].isascii() and leaf[0].isalnum()):
         return False
     return all(
-        (symbol.isascii() and symbol.isalnum()) or symbol in "._-"
-        for symbol in leaf
+        (symbol.isascii() and symbol.isalnum()) or symbol in "._-" for symbol in leaf
     )
 
 
-def is_tag(value):
+def is_tag(value: object) -> bool:
     """Tell whether value fits the permitted tag character shape."""
     if not isinstance(value, str) or value == "":
         return False
@@ -138,7 +136,7 @@ def is_tag(value):
     )
 
 
-def _unquote(value_text):
+def _unquote(value_text: str) -> str:
     body = value_text[1:-1] if len(value_text) >= 2 else None
     if body is None or not value_text.endswith('"'):
         raise _ValueProblem("quoted value lacks its closing mark")
@@ -165,7 +163,7 @@ def _unquote(value_text):
     return "".join(pieces)
 
 
-def _read_single_value(value_text):
+def _read_single_value(value_text: str) -> str:
     if value_text == "":
         return ""
     opening = value_text[0]
@@ -180,9 +178,9 @@ def _read_single_value(value_text):
     return value_text
 
 
-def _chunks_of_list_body(body_text):
-    chunks = []
-    current = []
+def _chunks_of_list_body(body_text: str) -> list[str]:
+    chunks: list[str] = []
+    current: list[str] = []
     quoted_open = False
     position = 0
     total = len(body_text)
@@ -208,7 +206,7 @@ def _chunks_of_list_body(body_text):
     return chunks
 
 
-def _read_bracket_value(value_text):
+def _read_bracket_value(value_text: str) -> list[tuple[str, bool]]:
     if not (value_text.startswith("[") and value_text.endswith("]")):
         raise _ValueProblem("value should be written inside square brackets")
     body = value_text[1:-1]
@@ -216,15 +214,20 @@ def _read_bracket_value(value_text):
         return []
     if body.strip() == "":
         raise _ValueProblem("bracketed list holds nothing but blanks")
-    readings = []
+    readings: list[tuple[str, bool]] = []
     for chunk in _chunks_of_list_body(body):
         trimmed = chunk.strip()
         if trimmed == "":
             raise _ValueProblem("bracketed list holds an empty entry")
         quoted = trimmed.startswith('"')
-        if chunk != trimmed and not quoted:
-            if chunk.startswith("  ") or chunk.endswith("  "):
-                raise _ValueProblem("unquoted list entry may not begin or finish with a blank")
+        if (
+            chunk != trimmed
+            and not quoted
+            and (chunk.startswith("  ") or chunk.endswith("  "))
+        ):
+            raise _ValueProblem(
+                "unquoted list entry may not begin or finish with a blank"
+            )
         readings.append((_read_single_value(trimmed), quoted))
     return readings
 
@@ -234,15 +237,15 @@ class Parsed:
     title: str
     type: str
     summary: str
-    sources: tuple
+    sources: tuple[str, ...]
     updated: datetime.date
-    tags: tuple
+    tags: tuple[str, ...]
     body: str
     tags_present: bool = False
 
     @property
-    def fields(self):
-        mapping = {
+    def fields(self) -> dict[str, str | tuple[str, ...] | datetime.date]:
+        mapping: dict[str, str | tuple[str, ...] | datetime.date] = {
             "title": self.title,
             "type": self.type,
             "summary": self.summary,
@@ -256,13 +259,13 @@ class Parsed:
 
 @dataclasses.dataclass(frozen=True)
 class Faulted:
-    findings: tuple
+    findings: tuple[Finding, ...]
 
 
 FrontmatterResult = Parsed | Faulted
 
 
-def _make_finding(code, wording):
+def _make_finding(code: CheckCode, wording: str) -> Finding:
     return Finding(
         code=code,
         severity=Severity.Error,
@@ -271,7 +274,7 @@ def _make_finding(code, wording):
     )
 
 
-def _decode_input(payload):
+def _decode_input(payload: object) -> tuple[str | None, Finding | None]:
     """Return a pair of page text and an early fault, one being None."""
     if isinstance(payload, bytes):
         if len(payload) > MAX_PAGE_BYTES:
@@ -302,14 +305,23 @@ def _decode_input(payload):
     return payload, None
 
 
-def _gather_rows(rows, stop_row):
-    collected = {}
-    quoted_marks = {}
-    seen_keys = set()
-    problems = []
+def _gather_rows(
+    rows: list[str], stop_row: int
+) -> tuple[
+    dict[str, str | tuple[str, ...]],
+    dict[str, tuple[bool, ...]],
+    set[str],
+    list[Finding],
+]:
+    collected: dict[str, str | tuple[str, ...]] = {}
+    quoted_marks: dict[str, tuple[bool, ...]] = {}
+    seen_keys: set[str] = set()
+    problems: list[Finding] = []
     for row in rows[1:stop_row]:
         if row == "":
-            problems.append(_make_finding(CheckCode.FM02, "header contains an empty row"))
+            problems.append(
+                _make_finding(CheckCode.FM02, "header contains an empty row")
+            )
             continue
         if row[0] in (" ", "\t"):
             problems.append(
@@ -370,8 +382,12 @@ def _gather_rows(rows, stop_row):
     return collected, quoted_marks, seen_keys, problems
 
 
-def _later_checks(collected, quoted_marks, seen_keys):
-    problems = []
+def _later_checks(
+    collected: dict[str, str | tuple[str, ...]],
+    quoted_marks: dict[str, tuple[bool, ...]],
+    seen_keys: set[str],
+) -> tuple[list[Finding], datetime.date | None]:
+    problems: list[Finding] = []
     for name in REQUIRED_FIELDS:
         if name not in seen_keys:
             problems.append(
@@ -381,7 +397,7 @@ def _later_checks(collected, quoted_marks, seen_keys):
                 )
             )
     kind = collected.get("type")
-    if kind is not None and kind not in PAGE_TYPE_VALUES:
+    if isinstance(kind, str) and kind not in PAGE_TYPE_VALUES:
         problems.append(
             _make_finding(
                 CheckCode.FM02,
@@ -400,7 +416,10 @@ def _later_checks(collected, quoted_marks, seen_keys):
                 )
             )
     if "sources" in collected and kind is not None:
-        entries = collected["sources"]
+        sources_value = collected["sources"]
+        entries: tuple[str, ...] = (
+            sources_value if isinstance(sources_value, tuple) else ()
+        )
         marks = quoted_marks.get("sources", ())
         if kind == "source":
             if len(entries) == 0:
@@ -436,7 +455,11 @@ def _later_checks(collected, quoted_marks, seen_keys):
                     )
     if "tags" in collected:
         marks = quoted_marks.get("tags", ())
-        for entry, was_quoted in zip(collected["tags"], marks):
+        tags_value = collected["tags"]
+        tag_entries: tuple[str, ...] = (
+            tags_value if isinstance(tags_value, tuple) else ()
+        )
+        for entry, was_quoted in zip(tag_entries, marks):
             if not was_quoted and not is_tag(entry):
                 problems.append(
                     _make_finding(
@@ -447,7 +470,7 @@ def _later_checks(collected, quoted_marks, seen_keys):
     return problems, day
 
 
-def parse_frontmatter(text):
+def parse_frontmatter(text: object) -> FrontmatterResult:
     """Read one page header block and return its result value.
 
     Bytes are accepted as a damaged input form. The outcome is the
@@ -458,6 +481,10 @@ def parse_frontmatter(text):
     page_text, early = _decode_input(text)
     if early is not None:
         return Faulted((early,))
+    if page_text is None:
+        return Faulted(
+            (_make_finding(CheckCode.FM02, "input must arrive as text or as bytes"),)
+        )
     unified = _LINE_BREAKS.sub("\n", page_text.removeprefix("\ufeff"))
     rows = unified.split("\n")
     if rows[0].rstrip(" ") != "---":
@@ -482,13 +509,18 @@ def parse_frontmatter(text):
     problems.extend(later)
     if problems:
         return Faulted(tuple(problems))
+    title_value = collected["title"]
+    type_value = collected["type"]
+    summary_value = collected["summary"]
+    sources_value = collected["sources"]
+    tags_value = collected.get("tags", ())
     return Parsed(
-        title=collected["title"],
-        type=collected["type"],
-        summary=collected["summary"],
-        sources=tuple(collected["sources"]),
-        updated=day,
-        tags=tuple(collected.get("tags", ())),
-        body="\n".join(rows[stop_row + 1:]),
+        title=title_value if isinstance(title_value, str) else "",
+        type=type_value if isinstance(type_value, str) else "",
+        summary=summary_value if isinstance(summary_value, str) else "",
+        sources=sources_value if isinstance(sources_value, tuple) else (),
+        updated=day if day is not None else datetime.date.min,
+        tags=tags_value if isinstance(tags_value, tuple) else (),
+        body="\n".join(rows[stop_row + 1 :]),
         tags_present="tags" in collected,
     )

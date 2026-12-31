@@ -505,3 +505,149 @@ def test_internal_failure_substitute_loader(tmp_path, monkeypatch, capsys, args,
     expected = "error: " + str(root) + ": " + command + ": internal failure"
     assert captured.err.strip() == expected
     assert "Traceback" not in captured.out + captured.err
+
+
+# Step 15 round 1 cures, brainstew-fix-17c: register items R15-02,
+# R15-04, R15-06, R15-07, R15-08, R15-11, R15-12, and the report form
+# pin for Q-F17-01 route (a). Each test stands written against the
+# register cure bar for its item.
+
+
+def test_empty_root_equals_after_subcommand_exit_2(tmp_path):
+    make_wiki(tmp_path / "w")
+    result = run_cli(["lint", "--root="], root=None)
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "empty" in result.stderr
+
+
+def test_empty_root_equals_before_subcommand_exit_2(tmp_path):
+    make_wiki(tmp_path / "w")
+    result = run_cli(["--root=", "lint"], root=None)
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "empty" in result.stderr
+
+
+def test_empty_root_separate_value_exit_2(tmp_path):
+    make_wiki(tmp_path / "w")
+    result = run_cli(["log", "--root", ""], root=None)
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "empty" in result.stderr
+
+
+def test_malformed_log_prints_its_findings(tmp_path):
+    log_text = (
+        "A line before the first heading.\n\n"
+        "## [2026-01-02] ingest | Alpha pages created\n"
+        "- Created alpha-source.\n"
+    )
+    root = make_wiki(tmp_path / "w", log_text=log_text)
+    result = run_cli(["log"], root)
+    assert result.returncode == 1
+    assert_header_root(result, root)
+    assert "returned: 0" in result.stdout
+    assert "LG01" in result.stdout
+    assert "content outside a log entry" in result.stdout
+
+
+def test_usage_fault_value_is_escaped(tmp_path):
+    root = make_wiki(tmp_path / "w")
+    result = run_cli(["log", "--op", "\x1b[31m\nforged"], root)
+    assert result.returncode == 2
+    assert "\x1b" not in result.stderr
+    assert "\\u001b" in result.stderr
+    assert "\\u000a" in result.stderr
+    for line in result.stderr.splitlines():
+        assert not line.startswith("forged")
+
+
+def test_usage_fault_value_is_bounded(tmp_path):
+    root = make_wiki(tmp_path / "w")
+    result = run_cli(["log", "-n", "x" * 6000], root)
+    assert result.returncode == 2
+    assert len(result.stderr) < 1000
+    assert "truncated" in result.stderr
+
+
+def test_non_utf8_index_lint_ix01_not_internal_failure(tmp_path):
+    root = make_wiki(tmp_path / "w")
+    (root / "wiki" / "index.md").write_bytes(b"\xff\xfe not utf-8 \x80")
+    result = run_cli(["lint"], root)
+    assert result.returncode == 1
+    assert_header_root(result, root)
+    assert "IX01" in result.stdout
+    assert "internal failure" not in result.stderr
+
+
+def test_missing_index_lint_report_form_real_result(tmp_path):
+    root = make_wiki(tmp_path / "w")
+    (root / "wiki" / "index.md").unlink()
+    result = run_cli(["lint"], root)
+    assert result.returncode == 1
+    assert "coverage total: 0 of 0 claims cited" in result.stdout
+    assert "lint: 1 errors, 0 warnings" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "args",
+    [["lint"], ["search", "alpha"], ["log"]],
+    ids=["lint", "search", "log"],
+)
+def test_broken_pipe_no_exception_report(tmp_path, args):
+    root = make_wiki(tmp_path / "w")
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "brainstew", "--root", str(root)] + args,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=str(REPO_ROOT),
+    )
+    assert proc.stdout is not None
+    proc.stdout.close()
+    assert proc.stderr is not None
+    stderr = proc.stderr.read().decode("utf-8")
+    code = proc.wait()
+    assert code in (0, 1, 2)
+    assert "BrokenPipeError" not in stderr
+    assert "Exception ignored" not in stderr
+    assert "Traceback" not in stderr
+
+
+def test_state_changed_during_run_line_is_final_line(tmp_path, monkeypatch, capsys):
+    import brainstew.cli as cli_module
+
+    root = make_wiki(tmp_path / "w")
+    real_run_lint = cli_module.run_lint
+
+    def mutating_run_lint(*positional, **keyword):
+        # The mutation lands after discovery has recorded the
+        # state and before the lint run's end of run comparison,
+        # which is the window brief section 11 names.
+        page = root / "wiki" / "entities" / "alpha-entity.md"
+        page.write_text(
+            page.read_text(encoding="utf-8") + "\nMutated during the run.\n",
+            encoding="utf-8",
+        )
+        return real_run_lint(*positional, **keyword)
+
+    monkeypatch.setattr(cli_module, "run_lint", mutating_run_lint)
+    code = cli_module.main(["--root", str(root), "lint"])
+    captured = capsys.readouterr()
+    assert code == 0
+    lines = captured.out.splitlines()
+    assert lines[-1] == (
+        "state changed during run: this output may mix two states "
+        "of the wiki; rerun before acting on it"
+    )
+
+
+def test_no_state_changed_line_on_a_quiet_run(tmp_path, capsys):
+    import brainstew.cli as cli_module
+
+    root = make_wiki(tmp_path / "w")
+    code = cli_module.main(["--root", str(root), "lint"])
+    captured = capsys.readouterr()
+    assert code == 0
+    assert "state changed during run" not in captured.out
+    assert captured.out.splitlines()[-1] == "lint: 0 errors, 0 warnings"
