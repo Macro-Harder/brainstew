@@ -16,6 +16,9 @@ MAX_PAGE_BYTES = 1000000
 
 FIELD_SET = ("sources", "summary", "tags", "title", "type", "updated")
 REQUIRED_FIELDS = ("title", "type", "summary", "sources", "updated")
+# The stated field order: the required fields in their order,
+# then the optional tags field last.
+FIELD_ORDER = REQUIRED_FIELDS + ("tags",)
 PAGE_TYPE_VALUES = ("source", "entity", "concept", "synthesis")
 
 _DATE_SHAPE = re.compile(r"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]")
@@ -90,21 +93,27 @@ def validate_date(value: object) -> datetime.date | None:
         return None
 
 
-def _lower_letter(symbol: str) -> bool:
-    return symbol.isalpha() and symbol.islower()
-
-
 def is_slug(value: object) -> bool:
-    """Tell whether value fits the slug shape used for page names."""
+    """Tell whether value fits the slug shape used for page names.
+
+    The stated form is lower case letters, digits, and hyphens
+    in the plain ASCII form: the name opens with a lower case
+    letter, closes with a lower case letter or a digit, and
+    holds no other character. A Unicode letter or digit form
+    stands outside the stated form, so such a page draws SL01
+    at the door instead of passing here and failing only the
+    log naming scan, which reads the same ASCII form.
+    """
     if not isinstance(value, str) or value == "":
         return False
-    if not _lower_letter(value[0]):
+    if not ("a" <= value[0] <= "z"):
         return False
     tail = value[-1]
-    if not (_lower_letter(tail) or tail.isdigit()):
+    if not (("a" <= tail <= "z") or ("0" <= tail <= "9")):
         return False
     return all(
-        _lower_letter(symbol) or symbol.isdigit() or symbol == "-" for symbol in value
+        ("a" <= symbol <= "z") or ("0" <= symbol <= "9") or symbol == "-"
+        for symbol in value
     )
 
 
@@ -266,7 +275,15 @@ class Faulted:
 FrontmatterResult = Parsed | Faulted
 
 
+# The most of one fault wording that a finding holds: the same
+# fixed prefix bound the index parser carries for a fault line,
+# with a truncation mark, independent of the damage length.
+FAULT_TEXT_LIMIT = 200
+
+
 def _make_finding(code: CheckCode, wording: str) -> Finding:
+    if len(wording) > FAULT_TEXT_LIMIT:
+        wording = wording[:FAULT_TEXT_LIMIT] + "..."
     return Finding(
         code=code,
         severity=Severity.Error,
@@ -316,6 +333,8 @@ def _gather_rows(
     collected: dict[str, str | tuple[str, ...]] = {}
     seen_keys: set[str] = set()
     problems: list[Finding] = []
+    last_order = -1
+    last_key = ""
     for row in rows[1:stop_row]:
         if row == "":
             problems.append(
@@ -352,6 +371,20 @@ def _gather_rows(
             )
             continue
         seen_keys.add(key)
+        order = FIELD_ORDER.index(key)
+        if order < last_order:
+            problems.append(
+                _make_finding(
+                    CheckCode.FM02,
+                    "header fields stand out of the stated order: "
+                    + key
+                    + " after "
+                    + last_key,
+                )
+            )
+        else:
+            last_order = order
+            last_key = key
         if remainder == "":
             value_text = ""
         elif remainder.startswith(" "):
@@ -393,6 +426,28 @@ def _later_checks(
                     "required key is absent from the header: " + name,
                 )
             )
+    for name in ("title", "summary"):
+        value = collected.get(name)
+        if isinstance(value, str) and value.strip() == "":
+            problems.append(
+                _make_finding(
+                    CheckCode.FM02,
+                    name + " key carries an empty value",
+                )
+            )
+    for name in ("sources", "tags"):
+        list_value = collected.get(name)
+        if isinstance(list_value, tuple):
+            seen_entries: set[str] = set()
+            for entry in list_value:
+                if entry in seen_entries:
+                    problems.append(
+                        _make_finding(
+                            CheckCode.FM02,
+                            "duplicate " + name + " entry: " + entry,
+                        )
+                    )
+                seen_entries.add(entry)
     kind = collected.get("type")
     if isinstance(kind, str) and kind not in PAGE_TYPE_VALUES:
         problems.append(

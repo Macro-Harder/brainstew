@@ -1,8 +1,8 @@
 """Lint module for Brainstew.
 
-Owns the check set of brief section 5.7 and nothing else,
-including sentence segmentation for the coverage figure (plan
-opening 11) and the summary normalization function used for the
+Owns the lint check set and nothing else, including sentence
+segmentation for the coverage figure and the summary
+normalization function used for the
 SD01 index comparison. It consumes a page set, an index parse,
 and a log parse, and returns finding records and the citation
 coverage figure. It fixes nothing: the command reports only.
@@ -11,23 +11,20 @@ The Finding family (CheckCode, Severity, PageLocation,
 WikiLocation, Finding) stands in one home only, in
 brainstew/frontmatter.py, which holds the full twenty code set
 and types the finding location as the PageLocation or
-WikiLocation union. That route stands recorded by
-brainstew-build-04 in records/STEP-14-build-04.md as the build
-team decision on the Lead Engineer red flag RF-1. This module
-imports the family and lands no copy of it, and
-brainstew/log.py imports the same family, so a finding crosses
-from the frontmatter reader or the log parser into this module
-unchanged in type. Plan section 3.2 names the Finding record
-under this module; the recorded route supersedes that naming,
-because a lint home would make the frontmatter module depend
-on the lint module and stand the dependency on its head.
+WikiLocation union. This module imports the family and lands no
+copy of it, and brainstew/log.py imports the same family, so a
+finding crosses from the frontmatter reader or the log parser
+into this module unchanged in type. The family does not stand
+in this module, because a lint home would make the frontmatter
+module depend on the lint module and stand the dependency on
+its head.
 
 The log checks LG01, LG02, LG03, and LO01 consume the one log
 parser of brainstew/log.py through the LogResult value this
-module is handed (opening 9); no second log grammar stands
+module is handed; no second log grammar stands
 here. Date order is this module's own check, LO01, over the
 parsed entries in file order: the parser returns a date order
-faulted log as a Parsed result (Step 15, R15-01), and this
+faulted log as a Parsed result, and this
 module reports an entry whose date is earlier than the date
 of the entry before it under LO01, in the fault text form the
 parser's former LG02 statement carried. A Malformed result's
@@ -38,6 +35,7 @@ date order fault among them still turned into LO01.
 import dataclasses
 import datetime
 import enum
+import os
 import pathlib
 import re
 
@@ -95,16 +93,66 @@ _SECTION_BY_TYPE = {}
 
 
 class LintMode(enum.Enum):
-    """The two lint modes of plan section 3.4 (opening 19)."""
+    """The two lint modes: plain and strict."""
 
     Plain = "plain"
     Strict = "strict"
 
 
+def count_line(errors: int, warnings: int) -> str:
+    """Render the final lint count line.
+
+    A count of one takes the singular form, for errors and for
+    warnings alike. Every other count, zero included, takes the
+    plural form. The counts themselves stand as given.
+    """
+    error_word = "error" if errors == 1 else "errors"
+    warning_word = "warning" if warnings == 1 else "warnings"
+    return f"lint: {errors} {error_word}, {warnings} {warning_word}"
+
+
+_FAULT_TEXT_LIMIT = 200
+
+
+def bounded_fault_text(text: str) -> str:
+    """Bound one fault text embedded in a finding.
+
+    A fault text longer than the limit is cut to the limit
+    and the whole length is stated, in the same form the
+    index and log parsers bound their excerpts, so one
+    damaged name cannot make the report grow with the damage.
+    """
+    if len(text) <= _FAULT_TEXT_LIMIT:
+        return text
+    return (
+        text[:_FAULT_TEXT_LIMIT]
+        + "... [truncated: "
+        + str(len(text))
+        + " characters in all]"
+    )
+
+
+def discovery_failure_lines(page_set: PageSet) -> tuple[str, ...]:
+    """Render the discovery failures the page set carries.
+
+    Each recorded failure stands as one line naming the reason
+    with its path, in discovery order. A page set with no
+    recorded failure renders no line. The lines stand beside
+    the findings in the report; they carry no check code and
+    change no count, because the twenty code set holds no code
+    for a discovery read failure and the skipped form already
+    counts the folder case.
+    """
+    return tuple(
+        bounded_fault_text("discovery failure: " + failure)
+        for failure in page_set.discovery_failures
+    )
+
+
 def effective_severity(severity: Severity, mode: LintMode) -> Severity:
     """Return the effective severity of one severity under a mode.
 
-    This is the one strict promotion point of opening 19. It is
+    This is the one strict promotion point. It is
     applied at counting, at exit mapping, and at rendering, and
     no post pass rewrites a finding record: the stored severity
     of every finding stands as it was built.
@@ -125,15 +173,15 @@ class PageCoverage:
 
 @dataclasses.dataclass(frozen=True)
 class Coverage:
-    """The coverage figure of plan section 3.3.
+    """The citation coverage figure.
 
     Holds one PageCoverage per page in discovery order, in the
     per_page field, and the wiki total as the sums over the
     pages counted, in the total_cited and total_counted fields.
-    The printed forms stand in opening 16: per page, coverage:
-    X of Y claims cited; as a total, coverage total: X of Y
-    claims cited; with the limit line and the scope line of
-    brief section 5.7 standing under the figure in the report.
+    The printed forms are, per page, coverage: X of Y claims
+    cited, and as a total, coverage total: X of Y claims cited,
+    with the limit line and the scope line standing under the
+    figure in the report.
     """
 
     per_page: tuple[PageCoverage, ...]
@@ -147,7 +195,7 @@ class Coverage:
 
 @dataclasses.dataclass(frozen=True)
 class LintResult:
-    """The one return value of run_lint (plan section 3.3)."""
+    """The one return value of run_lint."""
 
     findings: tuple[Finding, ...]
     coverage: Coverage
@@ -155,7 +203,7 @@ class LintResult:
 
 
 # ----------------------------------------------------------------
-# Sentence segmentation (opening 11)
+# Sentence segmentation
 # ----------------------------------------------------------------
 
 _RAW_TOKEN = re.compile(r"raw/[^\s\]]+")
@@ -186,7 +234,39 @@ def _strip_code_spans(line: str) -> str:
     return "".join(out)
 
 
-def _dot_ends_sentence(text: str, index: int) -> bool:
+def _abbreviation_dots(text: str) -> frozenset[int]:
+    """The full stop positions that close an abbreviation form.
+
+    An abbreviation form is a run of single letters each closed
+    by a full stop, standing at the start of the text or after
+    whitespace, with whitespace allowed between the letters.
+    One left to right pass marks each closing full stop: a stop
+    after a single letter whose own start stands at the text
+    start or after whitespace opens the form, and a stop whose
+    letter stands straight after a marked stop continues it.
+    The pass reads each character once, so a body of repeated
+    abbreviation forms costs time in proportion to its size.
+    """
+    marked = set()
+    for index, char in enumerate(text):
+        if char != "." or index == 0:
+            continue
+        letter = text[index - 1]
+        if not ("a" <= letter <= "z" or "A" <= letter <= "Z"):
+            continue
+        before = index - 2
+        if before < 0 or text[before].isspace():
+            marked.add(index)
+        elif text[before] == "." and before in marked:
+            marked.add(index)
+    return frozenset(marked)
+
+
+def _dot_ends_sentence(
+    text: str,
+    index: int,
+    abbreviation_dots: frozenset[int] | None = None,
+) -> bool:
     """Decide whether the full stop at text[index] ends a unit."""
     if index > 0 and text[index - 1] == ".":
         return False
@@ -199,18 +279,23 @@ def _dot_ends_sentence(text: str, index: int) -> bool:
         and text[index + 1].isdigit()
     ):
         return False
-    if _ABBREVIATION_TAIL.search(text[: index + 1]):
+    if abbreviation_dots is None:
+        abbreviation_dots = _abbreviation_dots(text[: index + 1])
+    if index in abbreviation_dots:
         return False
     word_start = index
-    while word_start > 0 and text[word_start - 1].isalpha():
+    while (
+        word_start > 0
+        and index - word_start < 5
+        and text[word_start - 1].isalpha()
+    ):
         word_start -= 1
     word = text[word_start:index]
-    rest = text[index + 1 :]
     return not (
         _TITLE_ABBREVIATION.match(word)
-        and rest.startswith(" ")
-        and len(rest) > 1
-        and rest[1].isupper()
+        and index + 2 < len(text)
+        and text[index + 1] == " "
+        and text[index + 2].isupper()
     )
 
 
@@ -219,19 +304,28 @@ def _split_sentences(text: str) -> list[str]:
     start = 0
     index = 0
     length = len(text)
+    abbreviation_dots = _abbreviation_dots(text)
+    last_text = length - 1
+    while last_text >= 0 and text[last_text].isspace():
+        last_text -= 1
     while index < length:
         char = text[index]
         if char in ".!?":
-            if char == "." and not _dot_ends_sentence(text, index):
+            if char == "." and not _dot_ends_sentence(
+                text, index, abbreviation_dots
+            ):
                 index += 1
                 continue
-            rest = text[index + 1 :]
-            if rest.strip() == "":
+            if index >= last_text:
                 units.append(text[start : index + 1].strip())
                 start = length
                 index = length
                 break
-            if rest[0] == " " and len(rest) > 1 and rest[1].isupper():
+            if (
+                text[index + 1] == " "
+                and index + 2 < length
+                and text[index + 2].isupper()
+            ):
                 units.append(text[start : index + 1].strip())
                 start = index + 1
                 index = start
@@ -244,7 +338,7 @@ def _split_sentences(text: str) -> list[str]:
 
 
 def split_claim_units(body: str) -> tuple[str, ...]:
-    """Split a page body into its claim units (opening 11).
+    """Split a page body into its claim units.
 
     The counted text is the body only, excluding headings, code
     fences and code spans, and blockquote lines. A claim unit is
@@ -293,7 +387,7 @@ def split_claim_units(body: str) -> tuple[str, ...]:
 
 
 def _normalize_summary(text: str) -> str:
-    """The SD01 normalization of brief section 5.7.
+    """The SD01 summary normalization.
 
     Leading and trailing whitespace is stripped and every
     internal run of whitespace collapses to a single space.
@@ -349,19 +443,228 @@ def _trailing_citation_cut(unit: str) -> int:
         return len(text) if cut_made else len(unit)
 
 
-def _unit_is_cited(unit: str, page: PageRecord) -> bool:
+def _raw_path_cited(text: str, source: str) -> bool:
+    """Tell whether the exact raw path stands cited in text.
+
+    The path counts only where it stands whole: the character
+    before it is no letter, digit, or path character, and the
+    character after it is no letter, digit, or path character
+    either, with a sentence closing full stop after the path
+    read as punctuation and not as part of a longer name. A
+    longer name that merely contains the path, before it or
+    after it, is a different file and counts for nothing.
+    """
+    start = text.find(source)
+    while start >= 0:
+        end = start + len(source)
+        before_ok = start == 0 or not (
+            text[start - 1].isalnum() or text[start - 1] in "/._-"
+        )
+        after_ok = True
+        if end < len(text):
+            following = text[end]
+            if following.isalnum() or following in "/_-":
+                after_ok = False
+            elif following == "." and end + 1 < len(text):
+                after_ok = not (
+                    text[end + 1].isalnum() or text[end + 1] in "/_-"
+                )
+        if before_ok and after_ok:
+            return True
+        start = text.find(source, start + 1)
+    return False
+
+
+def _unit_is_cited(
+    unit: str, page: PageRecord, known_slugs: set[str]
+) -> bool:
     citable = unit[: _trailing_citation_cut(unit)]
     for link in extract_links(citable):
-        if link.lower() != page.slug.lower():
+        lowered = link.lower()
+        if lowered != page.slug.lower() and lowered in known_slugs:
             return True
     for source in page.sources:
-        if source.startswith("raw/") and source in citable:
+        if source.startswith("raw/") and _raw_path_cited(citable, source):
             return True
     return False
 
 
+
+def _link_like_forms(body: str) -> tuple[str, ...]:
+    """The double bracket forms in a body outside the slug form.
+
+    Code fence lines and code span text stand as example text
+    and are not scanned, in the same form the link scan reads
+    a body. A form whose whole content stands as a slug, letter
+    case aside, is the stated link form and is not returned.
+    Every other closed double bracket form is returned once,
+    in the order it first stands, bounded in length so a long
+    form cannot make a finding line grow with the damage.
+    """
+    forms: list[str] = []
+    in_fence = False
+    for raw_line in body.split("\n"):
+        stripped = raw_line.lstrip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        line = _strip_code_spans(raw_line)
+        index = 0
+        while True:
+            start = line.find("[[", index)
+            if start < 0:
+                break
+            end = line.find("]]", start + 2)
+            if end < 0:
+                break
+            content = line[start + 2 : end]
+            if not is_slug(content.lower()) and content not in forms:
+                if len(content) > 120:
+                    shown = (
+                        content[:120]
+                        + "... ["
+                        + str(len(content))
+                        + " characters in all]"
+                    )
+                else:
+                    shown = content
+                if shown not in forms:
+                    forms.append(shown)
+            index = end + 2
+    return tuple(forms)
+
+
+_SYNTHESIS_SECTIONS = ("Question", "Answer", "Evidence", "Open questions")
+
+
+def _synthesis_section_faults(page: PageRecord) -> tuple[str, ...]:
+    """The section form faults of one synthesis page body.
+
+    The four stated sections stand as headings in the stated
+    order, and the Evidence section lists each supporting page
+    named in the sources field once, by a double bracket link.
+    Headings and links inside code fences stand as example
+    text and are not read. Each missing section, each section
+    standing out of the stated order, each supporting page
+    missing from Evidence, and each page listed more than
+    once in Evidence stands as its own named fault text.
+    """
+    headings: list[tuple[str, int]] = []
+    lines = page.body.split("\n")
+    in_fence = False
+    for position, raw_line in enumerate(lines):
+        stripped = raw_line.lstrip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if _HEADING_LINE.match(raw_line):
+            heading_text = raw_line.strip().lstrip("#").strip()
+            headings.append((heading_text, position))
+    faults: list[str] = []
+    positions: dict[str, int] = {}
+    for section in _SYNTHESIS_SECTIONS:
+        found = [pos for name, pos in headings if name == section]
+        if not found:
+            faults.append(
+                "synthesis page carries no " + section + " section"
+            )
+        else:
+            positions[section] = found[0]
+    misordered: list[str] = []
+    present = [name for name in _SYNTHESIS_SECTIONS if name in positions]
+    for earlier in present:
+        for later in present:
+            if _SYNTHESIS_SECTIONS.index(earlier) < (
+                _SYNTHESIS_SECTIONS.index(later)
+            ) and positions[earlier] > positions[later]:
+                for name in (earlier, later):
+                    if name not in misordered:
+                        misordered.append(name)
+    for section in _SYNTHESIS_SECTIONS:
+        if section in misordered:
+            faults.append(
+                "synthesis page section "
+                + section
+                + " stands out of the stated order: Question, "
+                "Answer, Evidence, Open questions"
+            )
+    if "Evidence" in positions:
+        start = positions["Evidence"]
+        later_headings = [pos for _name, pos in headings if pos > start]
+        end = min(later_headings) if later_headings else len(lines)
+        evidence_links = extract_links("\n".join(lines[start + 1 : end]))
+        lowered = [link.lower() for link in evidence_links]
+        for source in page.sources:
+            if source.startswith("raw/"):
+                continue
+            if source.lower() not in lowered:
+                faults.append(
+                    "synthesis page Evidence section does not list "
+                    "the supporting page " + source
+                )
+        seen: list[str] = []
+        for link in evidence_links:
+            if link.lower() in seen:
+                faults.append(
+                    "synthesis page Evidence section lists "
+                    + link
+                    + " more than once, and each supporting page "
+                    "stands listed once"
+                )
+                seen.append(link.lower() + " reported")
+            else:
+                seen.append(link.lower())
+    return tuple(faults)
+
+
+_AS_OF_LIKE = re.compile(r"(?i:as of) +(\d+-\d+-\d+)")
+_AS_OF_EXACT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def _as_of_shape_faults(body: str) -> tuple[str, ...]:
+    """The as-of stamps in a body outside the exact digit shape.
+
+    A stamp in the exact YYYY-MM-DD shape stands with the
+    calendar check over the recorded invalid stamp texts. A
+    stamp whose fields stand in another digit shape, single
+    digit fields or digits from another digit set among them,
+    is returned here once per distinct stamp text, bounded in
+    length, so it draws AS01 instead of evading the check.
+    Code fence lines and code span text are not scanned.
+    """
+    faults: list[str] = []
+    in_fence = False
+    for raw_line in body.split("\n"):
+        stripped = raw_line.lstrip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        line = _strip_code_spans(raw_line)
+        for match in _AS_OF_LIKE.finditer(line):
+            stamp_text = match.group(1)
+            if _AS_OF_EXACT.fullmatch(stamp_text):
+                continue
+            if len(stamp_text) > 40:
+                shown = (
+                    stamp_text[:40]
+                    + "... ["
+                    + str(len(stamp_text))
+                    + " characters in all]"
+                )
+            else:
+                shown = stamp_text
+            if shown not in faults:
+                faults.append(shown)
+    return tuple(faults)
+
 # ----------------------------------------------------------------
-# The check set (brief section 5.7, and no other codes)
+# The check set, and no other codes
 # ----------------------------------------------------------------
 
 
@@ -380,11 +683,11 @@ def run_lint(
     title line, which the IX01 name check compares against the
     index title name. Returns a LintResult holding the findings
     tuple, grouped by page in discovery order with the wiki
-    level group last and check code order inside a group
-    (opening 13), and the Coverage value. The mode is carried
+    level group last and check code order inside a group,
+    and the Coverage value. The mode is carried
     for the caller's counting, exit mapping, and rendering
     through effective_severity; the stored severity of every
-    finding stands unpromoted in the record (opening 19).
+    finding stands unpromoted in the record.
     """
     from brainstew.pages import PageType
 
@@ -418,7 +721,7 @@ def run_lint(
                     code=code,
                     severity=severity,
                     location=location,
-                    fault_text=fault_text,
+                    fault_text=bounded_fault_text(fault_text),
                 ),
             )
         )
@@ -440,12 +743,12 @@ def run_lint(
         entries_by_slug.setdefault(entry.slug.lower(), []).append(entry)
 
     # Incoming body links and source listings, counted once over
-    # the whole page set (R15-14): for each lowered slug, the
+    # the whole page set: for each lowered slug, the
     # number of pages that link to it in a body, and the number
     # of pages that list it as a non raw source entry. The per
     # page OR01 check below reads these two counts and subtracts
     # the page's own contribution, which is the "other page"
-    # form of brief section 5.7, instead of rescanning the whole
+    # form of the check, instead of rescanning the whole
     # page set for every page.
     link_counts: dict[str, int] = {}
     source_counts: dict[str, int] = {}
@@ -507,7 +810,7 @@ def run_lint(
                     page,
                     CheckCode.SL01,
                     f"page file stem {page.slug} is not a slug in "
-                    "the brief section 5.3 form",
+                    "the slug form",
                 )
             coverage_rows.append(PageCoverage(slug=page.slug, cited=0, counted=0))
             continue
@@ -518,7 +821,7 @@ def run_lint(
                 page,
                 CheckCode.SL01,
                 f"page file stem {page.slug} is not a slug in "
-                "the brief section 5.3 form, naming the file "
+                "the slug form, naming the file "
                 f"{page.path}",
             )
             coverage_rows.append(PageCoverage(slug=page.slug, cited=0, counted=0))
@@ -530,6 +833,9 @@ def run_lint(
                 f"page type {page.page_type.value} does not match "
                 f"its folder type {page.folder_type.value}",
             )
+        if page.page_type.value == "synthesis":
+            for fault_text in _synthesis_section_faults(page):
+                emit_page(page, CheckCode.TY01, fault_text)
         broken = []
         for link in page.links:
             if link.lower() not in all_slugs_lower and link not in broken:
@@ -540,7 +846,14 @@ def run_lint(
                 CheckCode.LK01,
                 f"body link [[{link}]] names no page in the wiki",
             )
-        # OR01, both limbs of brief section 5.7: no other page
+        for form in _link_like_forms(page.body):
+            emit_page(
+                page,
+                CheckCode.LK01,
+                f"body link [[{form}]] is not in the stated "
+                "double bracket slug form",
+            )
+        # OR01, both limbs: no other page
         # links to this page in a body, and no other page lists
         # it in its sources as a source page for a raw file. The
         # counts above include this page's own contribution,
@@ -566,7 +879,16 @@ def run_lint(
         root = pathlib.Path(page.path).parents[2]
         for source in page.sources:
             if source.startswith("raw/"):
-                if not (root / source).is_file():
+                if os.path.islink(root / "raw") or os.path.islink(
+                    root / source
+                ):
+                    emit_page(
+                        page,
+                        CheckCode.SR01,
+                        f"sources entry {source} is reached through "
+                        "a symlinked raw file or folder",
+                    )
+                elif not (root / source).is_file():
                     emit_page(
                         page,
                         CheckCode.SR01,
@@ -590,6 +912,13 @@ def run_lint(
                 page,
                 CheckCode.AS01,
                 f"as of stamp {stamp_text} is not a real calendar date",
+            )
+        for stamp_text in _as_of_shape_faults(page.body):
+            emit_page(
+                page,
+                CheckCode.AS01,
+                f"as of stamp {stamp_text} is not in the "
+                "YYYY-MM-DD form",
             )
         seen_sections: dict[tuple[int, str], int] = {}
         for link, section in zip(page.links, page.link_sections):
@@ -619,7 +948,11 @@ def run_lint(
                     "summary after normalization",
                 )
         units = split_claim_units(page.body)
-        cited = sum(1 for unit in units if _unit_is_cited(unit, page))
+        cited = sum(
+            1
+            for unit in units
+            if _unit_is_cited(unit, page, all_slugs_lower)
+        )
         coverage_rows.append(
             PageCoverage(slug=page.slug, cited=cited, counted=len(units))
         )
@@ -631,7 +964,7 @@ def run_lint(
                 "on this page carry no citation",
             )
 
-    # Duplicate slugs, at wiki level (brief section 5.5 grouping).
+    # Duplicate slugs, at wiki level.
     by_lower: dict[str, list[str]] = {}
     for page in pages:
         by_lower.setdefault(page.slug.lower(), []).append(page.slug)
@@ -647,12 +980,16 @@ def run_lint(
             )
 
     # Skipped symlinked files and folders, as SY01 warnings.
-    # An entry naming the schema file AGENTS.md is not a skipped
-    # symlinked page file or folder and is not reported here:
-    # the schema fault stands in its own IX01 form in the index
-    # checks below (R15-03).
+    # Only the schema file at the root itself is suppressed
+    # here, because the schema fault stands in its own IX01
+    # form in the index checks below. A symlinked file named
+    # AGENTS.md inside a page folder is a skipped symlinked
+    # page file like any other name and draws SY01.
+    schema_path = (
+        pathlib.Path(page_set.root) / "AGENTS.md" if page_set.root else None
+    )
     for skipped_path in page_set.skipped:
-        if pathlib.Path(skipped_path).name == "AGENTS.md":
+        if schema_path is not None and pathlib.Path(skipped_path) == schema_path:
             continue
         emit(
             wiki_group,
@@ -672,7 +1009,7 @@ def run_lint(
             "the index title line is missing",
         )
     elif page_set.schema_failure is not None:
-        # R15-03: a schema file that could not be read is reported
+        # A schema file that could not be read is reported
         # in its own form, carrying the recorded failure text,
         # never as a name disagreement against an empty name.
         emit(
@@ -761,12 +1098,12 @@ def run_lint(
             CheckCode.IX03,
             Severity.Error,
             WikiLocation(),
-            "index headings do not stand in the brief section "
-            "5.4 order: Sources, Entities, Concepts, Synthesis, "
+            "index headings do not stand in the required "
+            "order: Sources, Entities, Concepts, Synthesis, "
             "each a level two heading",
         )
 
-    # Log checks, consuming the one log parser result (opening 9).
+    # Log checks, consuming the one log parser result.
     if isinstance(log, Malformed):
         for fault in log.findings:
             if (
@@ -790,7 +1127,7 @@ def run_lint(
                 )
     elif isinstance(log, Parsed):
         # LO01, date order over the parsed entries in file order
-        # (R15-01): an entry dated earlier than the entry before
+        #: an entry dated earlier than the entry before
         # it is reported here, in the form the parser's former
         # LG02 statement carried.
         previous_date: datetime.date | None = None
@@ -805,11 +1142,8 @@ def run_lint(
                     "earlier than the date of the entry before it",
                 )
             previous_date = log_entry.date
-        body_text = "\n".join(
-            line for entry in log.entries for line in entry.body_lines
-        )
         # LG03 naming, read off two token sets built once over
-        # the whole log body text (R15-14), instead of one regex
+        # the whole log body text, instead of one regex
         # search of the whole text per page. A slug stands named
         # exactly when it stands as a whole token of slug
         # characters, which is the boundary form the former
@@ -818,11 +1152,16 @@ def run_lint(
         # log entry bodies name paths in, with a sentence final
         # full stop read as a delimiter and not as part of the
         # path.
-        named_slugs = set(re.findall(r"[A-Za-z0-9-]+", body_text.lower()))
-        named_paths = set()
-        for token in re.findall(r"[A-Za-z0-9/._-]+", body_text):
-            named_paths.add(token)
-            named_paths.add(token.rstrip("."))
+        named_slugs: set[str] = set()
+        named_paths: set[str] = set()
+        for entry in log.entries:
+            for line in entry.body_lines:
+                named_slugs.update(
+                    re.findall(r"[A-Za-z0-9-]+", line.lower())
+                )
+                for token in re.findall(r"[A-Za-z0-9/._-]+", line):
+                    named_paths.add(token)
+                    named_paths.add(token.rstrip("."))
         for page in pages:
             if not is_slug(page.slug):
                 continue
@@ -843,9 +1182,9 @@ def run_lint(
         total_cited=sum(row.cited for row in coverage_rows),
         total_counted=sum(row.counted for row in coverage_rows),
     )
-    # R15-11: the end of run stat only comparison over the
-    # state discovery recorded, in the form brief section 11
-    # states. The outcome rides on the result for the command
+    # The end of run stat only comparison over the state
+    # discovery recorded. The outcome rides on the result for
+    # the command
     # line module's reporting line; the exit form of the run is
     # unchanged by it.
     return LintResult(

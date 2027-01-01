@@ -1,12 +1,10 @@
 """Search module for Brainstew.
 
-Owns term splitting, field texts, scoring, and sorting under
-brief sections 5.5 and 5.8 and plan section 3.5 openings 3, 12,
-and 18. It consumes one PageSet value and returns search hit
+Owns term splitting, field texts, scoring, and sorting. It consumes one PageSet value and returns search hit
 records. It reads no disk of its own.
 
 The Finding family does not stand in this module. Scoring is
-defined in brief section 5.8: for each distinct query term, the
+defined as follows: for each distinct query term, the
 title contributes 10 when the term stands in the title at all,
 the summary contributes 5 per occurrence, the tags contribute 5
 per occurrence counted inside each single tag item and summed
@@ -25,7 +23,7 @@ EDGE_PUNCTUATION = ",.;:!?" + "()\"'"
 
 @dataclasses.dataclass(frozen=True)
 class SearchHit:
-    """One search hit record, in the plan section 3.2 shape."""
+    """One search hit record."""
 
     slug: str
     title: str
@@ -40,7 +38,7 @@ class SearchHit:
 class EmptyQuery:
     """The return form for a query that holds no term.
 
-    A query whose terms all strip to nothing under opening 18
+    A query whose terms all strip to nothing
     stands as a usage fault that the command line module maps at
     exit 2. run_search exposes that state in this return form
     rather than scoring any page, so no page is scored for such
@@ -50,17 +48,31 @@ class EmptyQuery:
     query: str
 
 
-def query_terms(query: str) -> tuple[str, ...]:
-    """Split one query into its distinct terms, under opening 18.
+def empty_query_detail(query: str) -> str:
+    """Render the fault detail for a query that holds no term.
 
-    The query is split on whitespace and lower cased, and the
-    punctuation of opening 18 is stripped from the start and the
+    The rejected query stands in quoted form, so an empty query
+    reads as two quote marks, a whitespace only query shows its
+    spaces inside the quotes, and a punctuation only query shows
+    its punctuation. Control characters stand escaped in the
+    quoted form, so the detail stays on one line. The caller
+    bounds the query length before this rendering and escapes
+    the whole fault line after it.
+    """
+    return f"query {query!r} holds no term"
+
+
+def query_terms(query: str) -> tuple[str, ...]:
+    """Split one query into its distinct terms.
+
+    The query is split on whitespace and case folded, and the
+    stated punctuation is stripped from the start and the
     end of each term and from nowhere else. A term that stripping
     reduces to nothing is dropped. Distinct terms stand in the
     order they first appear.
     """
     terms = []
-    for raw in query.lower().split():
+    for raw in query.casefold().split():
         term = raw.strip(EDGE_PUNCTUATION)
         if term and term not in terms:
             terms.append(term)
@@ -71,13 +83,12 @@ def _overlapping_count(text: str, term: str) -> int:
     """Count the substring occurrences of term in text.
 
     Every occurrence counts, including occurrences that share a
-    character with the one before them (brief section 5.8, in
-    the overlapping reading of Step 15 item R15-09): the term
+    character with the one before them: the term
     aa stands in the text aaa twice, not once.
     """
     if not term:
         return 0
-    lowered = text.lower()
+    lowered = text.casefold()
     count = 0
     start = lowered.find(term)
     while start != -1:
@@ -91,10 +102,10 @@ def _capped_count(text: str, term: str) -> int:
 
 
 def score_page(page: PageRecord, terms: tuple[str, ...]) -> int:
-    """Score one page against the distinct terms, brief 5.8."""
+    """Score one page against the distinct terms."""
     score = 0
-    for term in dict.fromkeys(term.lower() for term in terms if term):
-        if term in page.title.lower():
+    for term in dict.fromkeys(term.casefold() for term in terms if term):
+        if term in page.title.casefold():
             score += 10
         score += 5 * _capped_count(page.summary, term)
         tag_total = 0
@@ -115,7 +126,7 @@ def run_search(
     pages whose score is above zero whether or not a hit is
     returned for them. At limit 0 no hit is returned and the
     matched count still stands, which is the limit 0 case of
-    opening 12. A query holding no term returns an EmptyQuery
+    the stated limit form. A query holding no term returns an EmptyQuery
     value instead of the pair, and no page is scored.
     """
     terms = query_terms(query)
@@ -139,7 +150,7 @@ def run_search(
                     latest_as_of=latest,
                 )
             )
-    hits.sort(key=lambda hit: (-hit.score, hit.title.lower(), hit.slug))
+    hits.sort(key=lambda hit: (-hit.score, hit.title.casefold(), hit.slug))
     matched = len(hits)
     if limit == 0:
         return ((), matched)
