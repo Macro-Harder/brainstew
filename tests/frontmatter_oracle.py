@@ -1,7 +1,7 @@
-"""Frontmatter oracle for Brainstew, Step 13, plan section 11.1.
+"""Frontmatter oracle for Brainstew.
 
-Written from DESIGN-BRIEF.md section 5.3 alone, in this seat's own
-structure. It shares no code with any product parser.
+An independent reading of the header block grammar, written in
+its own structure. It shares no code with any product parser.
 
 Command form: python3 tests/frontmatter_oracle.py <case-file> [...]
 Prints exactly one line per supplied case, in argument order:

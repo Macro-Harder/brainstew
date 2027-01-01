@@ -1,18 +1,15 @@
-"""Slice S-10 / S-06 test file: tests/test_cli.py.
+"""Command line contract tests.
 
-AC rows pinned here:
-- AC-3, exit table conformance at the CLI level: every row of the brief
-  section 5.5 exit table for lint, search, and log, the two brief
-  section 5.2 tying file cases, the valid empty wiki case, the double
-  position --root case, and the internal failure row produced by a test
-  only substitute page loader. The search --limit 0 case stands under
-  AC-3 only and in this file only.
-- AC-5, root reporting: every command output, on success, failure, and
+Pinned here:
+- Exit table conformance at the CLI level: every row of the exit
+  code table for lint, search, and log, the two tying file cases,
+  the valid empty wiki case, the double position --root case, and
+  the internal failure row produced by a test only substitute page
+  loader. The search --limit 0 case stands in this file only.
+- Root reporting: every command output, on success, failure, and
   refusal paths, names the wiki root it operated on.
 
-The suite stands RED at Step 13 by design: the product package
-brainstew does not exist yet, and every failure in this file is
-attributable to that missing product and to nothing else. The run
+The run
 helper therefore refuses to accept a run in which the product module
 was not found, so a case whose expected exit code coincides with the
 interpreter failure code cannot pass spuriously.
@@ -206,7 +203,7 @@ def test_lint_warning_not_strict_exit_0(tmp_path):
     result = run_cli(["lint"], root)
     assert result.returncode == 0
     assert "OR01" in result.stdout
-    assert "lint: 0 errors, 1 warnings" in result.stdout
+    assert "lint: 0 errors, 1 warning" in result.stdout
 
 
 def test_lint_warning_strict_exit_1(tmp_path):
@@ -244,7 +241,7 @@ def test_search_no_hits_exit_1_with_header(tmp_path):
 
 
 def test_search_limit_zero_with_matches_exit_0(tmp_path):
-    # The limit 0 case stands under AC-3 only and in this file only.
+    # The limit 0 case stands under only and in this file only.
     root = make_wiki(tmp_path / "w")
     result = run_cli(["search", "alpha", "--limit", "0"], root)
     assert result.returncode == 0
@@ -402,7 +399,7 @@ def test_symlinked_tying_file_exit_2(tmp_path, args, tying):
     assert str(root) in combined(result)
 
 
-# The two brief section 5.2 tying file cases.
+# The two tying file cases.
 
 
 def test_missing_index_lint_exit_1_search_log_exit_2(tmp_path):
@@ -507,10 +504,9 @@ def test_internal_failure_substitute_loader(tmp_path, monkeypatch, capsys, args,
     assert "Traceback" not in captured.out + captured.err
 
 
-# Step 15 round 1 cures, brainstew-fix-17c: register items R15-02,
-# R15-04, R15-06, R15-07, R15-08, R15-11, R15-12, and the report form
-# pin for Q-F17-01 route (a). Each test stands written against the
-# register cure bar for its item.
+# Regression cases for the empty root, bounded fault text,
+# malformed log findings, escaping, state change, broken pipe,
+# and report form behaviours.
 
 
 def test_empty_root_equals_after_subcommand_exit_2(tmp_path):
@@ -587,7 +583,7 @@ def test_missing_index_lint_report_form_real_result(tmp_path):
     result = run_cli(["lint"], root)
     assert result.returncode == 1
     assert "coverage total: 0 of 0 claims cited" in result.stdout
-    assert "lint: 1 errors, 0 warnings" in result.stdout
+    assert "lint: 1 error, 0 warnings" in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -623,7 +619,7 @@ def test_state_changed_during_run_line_is_final_line(tmp_path, monkeypatch, caps
     def mutating_run_lint(*positional, **keyword):
         # The mutation lands after discovery has recorded the
         # state and before the lint run's end of run comparison,
-        # which is the window brief section 11 names.
+        # which is the stated window.
         page = root / "wiki" / "entities" / "alpha-entity.md"
         page.write_text(
             page.read_text(encoding="utf-8") + "\nMutated during the run.\n",

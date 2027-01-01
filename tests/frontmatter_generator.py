@@ -1,16 +1,13 @@
-"""Sealed frontmatter parser generator, Step 13, plan section 11.1.
+"""Frontmatter parser generator.
 
-Slice: S-02 frontmatter harness (AC-9 harness row). Written by
-brainstew-build-02, Write tests member 2.
-
-Generates valid page files under the brief section 5.3 grammar, and
+Generates valid page files under the stated grammar, and
 declares the field mapping each generated page must parse to, so the
 property tests of tests/test_properties.py (FM-P1, FM-P2) can compare
 a product parse against the declaration and against the oracle at
 tests/frontmatter_oracle.py.
 
 Seeds: only 1701 and 1702, as recorded in tests/fixture-seeds.md
-(frontmatter generator list, plan section 2.2). No other seed is used
+(frontmatter generator list). No other seed is used
 by this module, and no run may pass it another seed.
 
 The generator is test material only. It imports no product module.
@@ -44,7 +41,7 @@ def _real_date(rng):
 
 
 def _render_scalar(value):
-    """Render one scalar under the brief section 5.3 quoting rule."""
+    """Render one scalar under the stated quoting rule."""
     needs_quote = (
         ": " in value
         or value.startswith(" ")

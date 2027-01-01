@@ -1,7 +1,6 @@
-"""Slice S-03, the lint command checks. AC-10.
+"""Lint command checks.
 
-Covers, from DESIGN-BRIEF.md section 5.7 and DESIGN-PLAN.md openings
-11, 12, 13, 16, and 19: every check code of the lint check set (FM01,
+Covers every check code of the lint check set (FM01,
 FM02, TY01, DU01, SY01, LK01, OR01, IX01, IX02, IX03, LG01, LG02,
 LG03, SR01, SL01, AS01, SD01, LO01, DP01, CV01) with its boundary,
 the severities and the strict promotion that is the exit effect of a
@@ -11,17 +10,14 @@ case), the report body order, the stray counts in the lint header,
 and the index checks.
 
 The lint faults family generator and the coverage counting family
-generator stand in this file. Their seed lists are the recorded lists
-of plan section 2.2, written in tests/fixture-seeds.md by the fixture
-seeds act: lint faults 1201, 1202, 1203; coverage counting 1501,
-1502, 1503. No seed outside those lists is used here.
+generator stand in this file. Their seed lists are fixed: lint
+faults 1201, 1202, 1203; coverage counting 1501, 1502, 1503. No
+seed outside those lists is used here.
 
 Fixture wikis are built on disk and judged through the public module
-functions of plan opening 3: discover_pages, parse_index, parse_log,
-and run_lint. Product modules are imported inside test bodies, never
-at module level, so this file collects cleanly while the product does
-not exist and every failure is attributable to the missing product
-alone.
+functions discover_pages, parse_index, parse_log, and run_lint.
+Product modules are imported inside test bodies, never at module
+level.
 """
 
 import dataclasses
@@ -202,7 +198,7 @@ def coverage_of(result):
 
 def coverage_numbers(coverage):
     """Return (per page dict slug -> (cited, counted), (total cited,
-    total counted)) in any of the forms plan section 3.3 allows."""
+    total counted))."""
     data = fields_of(coverage)
     per_page = {}
     for name in ("per_page", "pages", "by_page", "page_figures"):
@@ -629,7 +625,7 @@ def test_cv01_uncited_claim_is_a_warning(tmp_path):
 
 
 # ---------------------------------------------------------------------
-# Finding sort order (opening 13): grouped by page in discovery
+# Finding sort order: grouped by page in discovery
 # order, the wiki level group last, check code order inside a group.
 # ---------------------------------------------------------------------
 
@@ -697,7 +693,7 @@ def test_finding_line_form_and_report_order_via_the_command(tmp_path, capsys):
     finding_at = next(i for i, line in enumerate(lines) if line.startswith("CV01"))
     assert coverage_at < finding_at
     assert lines[finding_at].startswith("CV01 warning river-source: ")
-    assert lines[-1] == "lint: 0 errors, 1 warnings"
+    assert lines[-1] == "lint: 0 errors, 1 warning"
 
 
 def test_strict_mode_turns_a_warning_into_an_exit_failure(tmp_path, capsys):
@@ -714,7 +710,7 @@ def test_strict_mode_turns_a_warning_into_an_exit_failure(tmp_path, capsys):
     out = capsys.readouterr().out
     assert exit_code == 1
     assert "CV01 error river-source: " in out
-    assert out.rstrip().endswith("lint: 1 errors, 0 warnings")
+    assert out.rstrip().endswith("lint: 1 error, 0 warnings")
 
 
 def test_error_finding_fails_a_plain_run(tmp_path, capsys):
@@ -734,8 +730,7 @@ def test_error_finding_fails_a_plain_run(tmp_path, capsys):
 
 
 # ---------------------------------------------------------------------
-# Coverage figure and denominator (brief section 5.7, opening 11
-# and opening 16)
+# Coverage figure and denominator
 # ---------------------------------------------------------------------
 
 
@@ -898,8 +893,7 @@ def test_coverage_self_link_counts_as_no_citation(tmp_path):
 
 
 # ---------------------------------------------------------------------
-# Stray counts in the lint header (opening 12, the AN-09 pin of
-# plan section 2.2 AC-10)
+# Stray counts in the lint header
 # ---------------------------------------------------------------------
 
 
@@ -923,7 +917,7 @@ def test_lint_header_stray_counts_on_the_stray_fixture(tmp_path, capsys):
 # Lint faults family generator (seeds 1201, 1202, 1203) and coverage
 # counting family generator (seeds 1501, 1502, 1503). Members are
 # generated only from the recorded seeds, inside the case classes the
-# brief names: one planted fault per member for the faults family,
+# short names: one planted fault per member for the faults family,
 # and bodies with a stated cited over counted figure for the
 # coverage family.
 # ---------------------------------------------------------------------
@@ -1009,13 +1003,13 @@ def test_coverage_counting_family_members_report_their_figure(tmp_path, seed):
 
 
 # ----------------------------------------------------------------
-# Step 15 round 1 cures, brainstew-fix-16 (lint.py items)
+# Regression cases for the lint checks below
 # ----------------------------------------------------------------
 
-def test_r15_05_or01_page_listed_in_another_pages_sources_is_not_orphan(
+def test_or01_page_listed_in_another_pages_sources_is_not_orphan(
     tmp_path,
 ):
-    # R15-05: OR01 has two limbs in brief section 5.7. A page no
+    # OR01 has two limbs. A page no
     # other page links to is still not an orphan when another page
     # lists it in its sources field as a source page.
     wiki = Wiki(tmp_path)
@@ -1042,8 +1036,8 @@ def test_r15_05_or01_page_listed_in_another_pages_sources_is_not_orphan(
     assert "lonely-page" in or01_slugs, or01_slugs
 
 
-def test_r15_03_missing_schema_file_reports_in_its_own_form(tmp_path):
-    # R15-03, the lint.py reporting part: a missing AGENTS.md is
+def test_missing_schema_file_reports_in_its_own_form(tmp_path):
+    # A missing AGENTS.md is
     # not a skipped symlinked page file or folder, and it is not a
     # name disagreement against an empty schema name. It stands as
     # an IX01 finding that names the schema file fault itself.
@@ -1066,8 +1060,8 @@ def test_r15_03_missing_schema_file_reports_in_its_own_form(tmp_path):
     assert schema_findings, texts
 
 
-def test_r15_01_date_order_log_yields_lo01_only(tmp_path):
-    # R15-01, the lint side: a date order faulted log now parses,
+def test_date_order_log_yields_lo01_only(tmp_path):
+    # A date order faulted log now parses,
     # so lint reports the fault as LO01 over the parsed entries,
     # with no LG02 standing beside it, on an otherwise clean wiki.
     wiki = Wiki(tmp_path)
@@ -1083,8 +1077,8 @@ def test_r15_01_date_order_log_yields_lo01_only(tmp_path):
     assert "LG02" not in codes, codes
 
 
-def test_r15_14_wide_wiki_cross_checks_stay_correct(tmp_path):
-    # R15-14: the per page cross checks (incoming links for OR01,
+def test_wide_wiki_cross_checks_stay_correct(tmp_path):
+    # The per page cross checks (incoming links for OR01,
     # log naming for LG03) stand correct on a wide wiki, where the
     # repeated whole set scans they replace would dominate the run.
     wiki = Wiki(tmp_path)
@@ -1103,11 +1097,10 @@ def test_r15_14_wide_wiki_cross_checks_stay_correct(tmp_path):
     assert "LG03" not in codes, codes
 
 
-def test_r15_11_lint_result_carries_state_changed_false_on_quiet_run(
+def test_lint_result_carries_state_changed_false_on_quiet_run(
     tmp_path,
 ):
-    # R15-11, the lint run's use of the brief section 11 state
-    # recording: the lint result carries the detection outcome
+    # The lint result carries the state change detection outcome
     # for the reporting line, and a quiet run carries False.
     wiki = Wiki(tmp_path)
     wiki.finish()
@@ -1115,8 +1108,8 @@ def test_r15_11_lint_result_carries_state_changed_false_on_quiet_run(
     assert fields_of(result).get("state_changed") is False
 
 
-def test_r15_11_lint_result_reports_a_change_after_discovery(tmp_path):
-    # R15-11: a page file changed after discovery, before the
+def test_lint_result_reports_a_change_after_discovery(tmp_path):
+    # A page file changed after discovery, before the
     # lint run's end of run comparison, stands reported on the
     # lint result.
     from brainstew.lint import LintMode, run_lint

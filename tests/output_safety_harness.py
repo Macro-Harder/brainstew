@@ -1,7 +1,7 @@
-"""Output safety harness (plan section 11.5), build side only.
+"""Output safety harness, test side only.
 
 This harness is a named artefact of the output safety case. It runs a
-command (the sealed command is python3 -m brainstew lint --strict
+command (the stated command is python3 -m brainstew lint --strict
 --root tests/fixtures/output-safety-wiki, run with the product tree
 root as working directory), captures the command standard output
 (file descriptor 1) in a temporary file, and publishes that capture

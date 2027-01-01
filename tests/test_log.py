@@ -1,19 +1,14 @@
-"""Log contract tests, Step 13.
+"""Log contract tests.
 
-Slice: S-05 (log). Acceptance row: AC-12, log contract. Written by
-brainstew-build-02, Write tests member 2.
-
-Covered, from brief sections 5.4, 5.5, and 11 (OP-5, OP-8) and plan
-section 2.2 row AC-12: the last N entries in file order; the op
+Covered: the last N entries in file order; the op
 filter over the three values only; equal dates returned in file
-order, including a same date entry appended in the OP-5 append
+order, including a same date entry appended in the append
 form standing last; blank lines between entries accepted; the
 empty log case and the empty log with pages listed case, each
 returning the header only at exit 0; the pipe in a title rejection;
 content outside an entry; the malformed cases at exit 1 (bad
 heading, impossible date, content outside an entry), with no
-partial view returned; the single append byte case under OP-5
-(hashes before and after differ only in one entry added at the
+partial view returned; the single append byte case under (hashes before and after differ only in one entry added at the
 end, no earlier byte changed); the minus n 0 header only case;
 the refusal forms for the log command (a symlinked log file and a
 missing tying file, each at exit 2 with the root named); and the
@@ -24,12 +19,10 @@ index entries stand in.
 
 The log form fixture family stands inside this file as
 generate_log_family, over the recorded seed list 1401, 1402, 1403
-of tests/fixture-seeds.md (plan section 2.2). No other seed is used
+of tests/fixture-seeds.md. No other seed is used
 in this file.
 
-These tests run the product through its command line only. At
-Step 13 no product code exists, so every test here fails on the
-missing product and on nothing else.
+These tests run the product through its command line only.
 """
 
 import hashlib
@@ -59,7 +52,7 @@ def generate_log_family(seed):
 
     Each entry is a dict with date, op, title, body_lines. Dates are
     non-decreasing in list order, with equal dates standing in list
-    order, as the brief section 5.4 grammar requires.
+    order, as the stated grammar requires.
     """
     if seed not in FAMILY_SEEDS:
         raise ValueError("seed %r is not in the recorded log form list" % (seed,))
@@ -145,9 +138,7 @@ def headings_of(output):
 
 def assert_malformed(result, root):
     # A malformed log fails the whole read at exit 1, returns no
-    # entry as a whole entry, names the root it operated on (the
-    # root reporting duty of AC-5, on failure paths as on success
-    # paths), and prints no traceback.
+    # entry as a whole entry, names the root it operated on, and prints no traceback.
     assert result.returncode == 1, result.stdout + result.stderr
     assert parse_entries(result.stdout) == []
     assert str(root) in (result.stdout + result.stderr)
@@ -327,7 +318,7 @@ def test_operation_outside_the_three_values_in_a_heading_is_malformed(tmp_path):
 
 
 # ----------------------------------------------------------------
-# Append form (OP-5), same date order, and the read back case
+# Append form, same date order, and the read back case
 # ----------------------------------------------------------------
 
 def test_single_append_changes_no_earlier_byte(tmp_path):
@@ -416,11 +407,11 @@ def test_negative_n_and_bad_op_are_usage_faults_at_exit_2(tmp_path):
 
 
 # ----------------------------------------------------------------
-# Step 15 round 1 cures, brainstew-fix-16 (log.py items)
+# Regression cases for the log command behaviours below
 # ----------------------------------------------------------------
 
 def test_date_order_faulted_log_returns_entries_in_file_order(tmp_path):
-    # R15-01: date order is lint's LO01 check, not a log grammar
+    # date order is lint's LO01 check, not a log grammar
     # fault, so a log whose only fault is date order reads its
     # entries through the log command, in file order.
     entries = [
@@ -439,7 +430,7 @@ def test_date_order_faulted_log_returns_entries_in_file_order(tmp_path):
 
 
 def test_bom_log_returns_its_entries(tmp_path):
-    # R15-13: a leading byte order mark stands accepted by the log
+    # a leading byte order mark stands accepted by the log
     # grammar, as it is by the page and index grammars.
     root = make_wiki(tmp_path, "\ufeff" + log_text_of(SAMPLE))
     result = run_log(root)
@@ -448,7 +439,7 @@ def test_bom_log_returns_its_entries(tmp_path):
 
 
 def test_oversize_damaged_log_line_fault_text_is_bounded(tmp_path):
-    # R15-06, the log.py part: a damaged log line of 100,000
+    # the log.py part: a damaged log line of 100,000
     # characters must not produce a lint report of that size; the
     # LG01 finding carries a bounded excerpt of the line.
     damaged = "x" * 100000

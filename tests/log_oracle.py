@@ -1,9 +1,8 @@
-"""Log grammar oracle, written from brief section 5.4 alone.
+"""Log grammar oracle, written independently of the product parser.
 
-Correction under DQ-PROP-01 (Step 16, item F16-02): date order is
-not a log grammar fault. Brief section 5.5 lists the log command
-failure cases without date order, brief section 5.7 assigns date
-order to LO01 in lint, and plan OP-8 states parse_log returns
+Date order is not a log grammar fault. The log command failure
+cases stand without date order, date order is assigned to LO01
+in lint, and parse_log returns
 entries in file order and builds no finding for a date order
 fault. A log whose only fault is date order therefore classifies
 as valid here, its entries are read in file order, and LO01 in

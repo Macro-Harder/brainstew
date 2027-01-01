@@ -1,16 +1,13 @@
-"""Sealed log grammar generator, Step 13, plan section 11.1.
+"""Log grammar generator.
 
-Slice: S-05 log harness (AC-12 harness row). Written by
-brainstew-build-02, Write tests member 2.
-
-Generates valid log files under the brief section 5.4 grammar, and
+Generates valid log files under the stated grammar, and
 declares the entry sequence each generated log must parse to, so the
 property tests of tests/test_properties.py (LG-P1, LG-P2) can compare
 a product parse against the declaration and against the oracle at
 tests/log_oracle.py.
 
 Seeds: only 1801 and 1802, as recorded in tests/fixture-seeds.md
-(log grammar generator list, plan section 2.2). No other seed is used
+(log grammar generator list). No other seed is used
 by this module, and no run may pass it another seed.
 
 The generator is test material only. It imports no product module.
@@ -59,7 +56,7 @@ def generate_case(rng, index):
     with date, op, title, heading_line, body_lines), text (the full
     log file text), data (the log file as UTF-8 bytes).
     Entry dates are non-decreasing in file order, equal dates allowed,
-    as the brief section 5.4 grammar requires.
+    as the stated grammar requires.
     """
     count = 1 + (index % 4)
     day = date(2024, 1, 1) + timedelta(days=rng.randrange(0, 300))
@@ -89,7 +86,7 @@ def declared_entries(case):
 
 
 def append_form(entry):
-    """The OP-5 append form of one entry: its heading and bullet
-    lines as one text, ending with a newline, as brief section 11
-    OP-5 and plan section 11.1 state for the appended entry case."""
+    """The append form of one entry: its heading and bullet
+    lines as one text, ending with a newline, in the stated
+    appended entry form."""
     return "\n".join([entry["heading_line"]] + entry["body_lines"]) + "\n"

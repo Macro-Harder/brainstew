@@ -1,14 +1,12 @@
-"""Slice S-02, page discovery. AC-4 in part: the discovery and
-symlink-skip part, with the discovery form of DESIGN-BRIEF.md
-sections 5.4 and 5.7 and DESIGN-PLAN.md section 3.3, opening 20, and
-opening 21.
+"""Page discovery contract tests: discovery and the
+symlink-skip form.
 
 Discovery walks the four page folders in the order sources, entities,
 concepts, synthesis, files in ascending file name order, non-recursive,
 .md files only. A symlinked page file or page folder is skipped in
 discovery and recorded in the PageSet skipped list, never refused at
 that level and never followed. Root resolution is the separate
-construction of opening 21: resolve_root refuses, as a Refused result,
+construction: resolve_root refuses, as a Refused result,
 a symlinked root component, wiki directory, index file, or log file,
 and does not refuse for a symlinked ancestor above the root.
 
@@ -231,7 +229,7 @@ def test_schema_name_is_carried_on_the_page_set(tmp_path):
 
 
 # ---------------------------------------------------------------------
-# Read bounds as discovery outcomes (brief section 5.7)
+# Read bounds as discovery outcomes
 # ---------------------------------------------------------------------
 
 
@@ -276,7 +274,7 @@ def test_frontmatter_faulted_page_carries_no_content_fields(tmp_path):
 
 
 # ---------------------------------------------------------------------
-# Symlink skip in discovery (AC-4 discovery part, opening 21):
+# Symlink skip in discovery:
 # a symlinked page file or page folder is skipped and recorded,
 # never followed and never a refusal at this level.
 # ---------------------------------------------------------------------
@@ -315,7 +313,7 @@ def test_symlinked_page_is_not_counted_as_a_stray(tmp_path):
 
 
 # ---------------------------------------------------------------------
-# Link extraction (brief section 5.3, plan section 3.5 opening 3):
+# Link extraction:
 # extract_links returns the [[slug]] links of a body as a tuple of
 # str, in document order, duplicates kept, with code fence and code
 # span text excluded, which is example text and not a link.
@@ -399,7 +397,7 @@ def test_extract_links_relative_path_target_is_not_a_wiki_link():
 
 
 # ---------------------------------------------------------------------
-# Root resolution (opening 21 and section 3.3): the Refused variant
+# Root resolution: the Refused variant
 # for symlink cases at or below the root, the MissingTying variant
 # for a missing tying file, and no refusal for an ancestor symlink.
 # ---------------------------------------------------------------------
@@ -489,9 +487,8 @@ def test_resolve_root_does_not_refuse_for_a_symlinked_ancestor(tmp_path):
 
 
 # ---------------------------------------------------------------------
-# Step 15 round 1 cures, brainstew-fix-15. Each test below pins one
-# register item and fails on the product as it stood at the round
-# opening (build head 48148a9).
+# Regression tests. Each test below pins one repaired
+# behaviour in its cured form.
 # ---------------------------------------------------------------------
 
 import pathlib
@@ -507,7 +504,7 @@ def schema_failure_of(page_set):
     )
 
 
-def test_r15_03_missing_schema_file_is_not_a_skipped_symlink(tmp_path):
+def test_missing_schema_file_is_not_a_skipped_symlink(tmp_path):
     root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
     (root / "AGENTS.md").unlink()
     page_set = discover(root)
@@ -518,7 +515,7 @@ def test_r15_03_missing_schema_file_is_not_a_skipped_symlink(tmp_path):
     assert "could not be read" in str(failure)
 
 
-def test_r15_03_unreadable_schema_file_is_not_a_skipped_symlink(tmp_path):
+def test_unreadable_schema_file_is_not_a_skipped_symlink(tmp_path):
     root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
     (root / "AGENTS.md").write_bytes(b"\xff\xfe not utf-8")
     page_set = discover(root)
@@ -529,7 +526,7 @@ def test_r15_03_unreadable_schema_file_is_not_a_skipped_symlink(tmp_path):
     assert "could not be read" in str(failure)
 
 
-def test_r15_04_non_utf8_index_returns_a_fault_value_not_a_raise():
+def test_non_utf8_index_returns_a_fault_value_not_a_raise():
     from brainstew.pages import parse_index
 
     result = parse_index(b"\xff\xfe not utf-8")
@@ -538,7 +535,7 @@ def test_r15_04_non_utf8_index_returns_a_fault_value_not_a_raise():
     assert any("UTF-8" in str(f) for f in faults)
 
 
-def test_r15_06_index_fault_text_is_bounded():
+def test_index_fault_text_is_bounded():
     from brainstew.pages import parse_index
 
     line = "x" * 5000
@@ -549,7 +546,7 @@ def test_r15_06_index_fault_text_is_bounded():
     assert str(faults[0]).startswith("x" * 100)
 
 
-def test_r15_10_fifo_in_a_page_folder_is_reported_not_hung(tmp_path):
+def test_fifo_in_a_page_folder_is_reported_not_hung(tmp_path):
     root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
     (root / "wiki" / "concepts").mkdir(parents=True, exist_ok=True)
     os.mkfifo(root / "wiki" / "concepts" / "zz-fifo.md")
@@ -579,7 +576,7 @@ def test_r15_10_fifo_in_a_page_folder_is_reported_not_hung(tmp_path):
     assert "unreadable: 1" in run.stdout
 
 
-def test_r15_11_discovery_records_file_states_and_detects_change(tmp_path):
+def test_discovery_records_file_states_and_detects_change(tmp_path):
     from brainstew.pages import state_changed_during_run
 
     root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
@@ -600,7 +597,7 @@ def test_r15_11_discovery_records_file_states_and_detects_change(tmp_path):
     assert state_changed_during_run(page_set) is True
 
 
-def test_r15_13_bom_schema_title_reads_as_its_plain_form(tmp_path):
+def test_bom_schema_title_reads_as_its_plain_form(tmp_path):
     root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
     (root / "AGENTS.md").write_bytes(b"\xef\xbb\xbf# Test Wiki\n")
     page_set = discover(root)
@@ -608,7 +605,7 @@ def test_r15_13_bom_schema_title_reads_as_its_plain_form(tmp_path):
     assert schema_failure_of(page_set) is None
 
 
-def test_r15_15_page_named_directory_is_counted_as_stray_markdown(tmp_path):
+def test_page_named_directory_is_counted_as_stray_markdown(tmp_path):
     root = make_wiki(tmp_path, pages=(("sources", "river-source"),))
     (root / "wiki" / "concepts").mkdir(parents=True, exist_ok=True)
     (root / "wiki" / "concepts" / "zz-dir.md").mkdir()

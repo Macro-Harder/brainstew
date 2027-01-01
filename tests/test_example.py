@@ -1,48 +1,35 @@
-"""Slice S-10 / S-08 test file: tests/test_example.py.
+"""Shipped example and packaging checks.
 
-AC rows pinned here:
-- AC-1, fresh clone run in its in tree form: the shipped example
+Pinned here:
+- fresh clone run in its in tree form: the shipped example
   passes lint clean in its default form (strict lint at the kit root
-  exits 0 with 0 errors and 0 warnings), and the summary report form
-  (the C2 form of plan opening 23, standing while R-01 stands NOT
-  RULED) stands over the shipped example for search and for log. The
+  exits 0 with 0 errors and 0 warnings), and the summary report form stands over the shipped example for search and for log. The
   in tree search term is taken from the worked synthesis page's
-  title at run time (Step 13 fix S13-14), not fixed in this file.
-- AC-17, the checks brief section 10 states: the grammar level check
-  built at this step (every product module parsed with the standard
+  title at run time, not fixed in this file.
+- the grammar level check (every product module parsed with the standard
   library ast parser set to the 3.10 grammar), the pyproject statement
   consistency check, the member presence check, the feature check, the
   package check (standard library imports only, no assert in runtime
   code, no bare or silent except), and the suite running under pytest
   with no product module importing it. This file does not claim a
   3.10 execution; the grammar check tests grammar only, and the
-  member presence check states its own limit in its body (Step 13
-  fix S13-03).
-- AC-14, in the form this step designs of it: the faulty fixture
+  member presence check states its own limit in its body.
+- the faulty fixture
   carries exactly its three named faults and the shipped example
-  carries none of them. The exactness check is designed at this step
-  and run at the test execution steps. The lint finding set of the
-  faulty tree stands enumerated by code and page in its own test
-  (Step 13 fix S13-04).
-- AC-15, in its text check part: no edit log value stands anywhere
+  carries none of them. The lint finding set of the
+  faulty tree stands enumerated by code and page in its own test.
+- no edit log value stands anywhere
   in the shipped kit, its example, or its fixtures, and no schema
   or workflow text tells an agent to invent, estimate, or fill in
-  a value the source does not carry (Step 13 fix S13-13). The
-  standing record append exercise of AC-15 stands designed in
-  records/STEP-13-build-03-fix.md and carried there expressly.
+  a value the source does not carry. The
 
 This file also holds the workflow copies family generator (fixture
-families, plan section 2.2): the recorded seeds for that family are
+family): the recorded seeds for that family are
 1601, 1602, and 1603, read from tests/fixture-seeds.md, and no seed
 outside that list is used. The generator makes exact copies of a wiki
-tree, the form the workflow recorded runs of AC-6 and AC-7 work on,
-and the test below proves a copy by file hashes and by a strict lint
+tree, and the test below proves a copy by file hashes and by a strict lint
 run over the copy through the product.
 
-The suite stands RED at Step 13 by design: the shipped example, the
-packaging, and the product package land at Step 14, and every failure
-in this file is attributable to those missing landings and to nothing
-else.
 """
 
 import ast
@@ -161,7 +148,7 @@ def recorded_workflow_seeds():
     return found
 
 
-# AC-1: the shipped example in its default form, and the summary
+# the shipped example in its default form, and the summary
 # report form standing over it.
 
 
@@ -175,9 +162,9 @@ def test_shipped_example_lint_clean_default_form():
 
 
 def _worked_synthesis_term_and_slug():
-    # Step 13 fix S13-14: the AC-1 in tree search term is taken from
-    # the worked synthesis page's title at run time, as plan section
-    # 2.2 states, and is not fixed in this file. The worked synthesis
+    # The in tree search term is taken from the worked
+    # synthesis page's title at run time, and is not fixed in
+    # this file. The worked synthesis
     # page is the first synthesis page of the shipped example in
     # file name order; the term is the first word of its title.
     synthesis_dir = REPO_ROOT / "wiki" / "synthesis"
@@ -237,12 +224,12 @@ def test_workflow_copies_family_copies_are_exact_and_lint_clean(tmp_path):
     assert "lint: 0 errors, 0 warnings" in result.stdout
 
 
-# AC-14 exactness, in the form this step designs of it.
+# Faulty fixture exactness.
 
 
 def _sections(text):
     # Frontmatter is the block between the first fence line and the
-    # second fence line only (Step 13 fix S13-04): a body line that
+    # second fence line only: a body line that
     # is exactly three hyphens after the closing fence is body text
     # and never toggles frontmatter state.
     sections = [[]]
@@ -339,12 +326,12 @@ def _finding_location_slug(finding):
 
 
 def test_faulty_fixture_lint_finding_set_is_exactly_the_named_faults():
-    # Step 13 fix S13-04: the AC-14 exactness check enumerates the
+    # The exactness check enumerates the
     # faulty tree's full lint finding set, by code and page, so the
     # exactly-and-no-other-fault direction stands pinned by this
     # file, not only by the three named fault forms above. Fault 1,
-    # the wider claim, is the fault lint cannot see (brief section
-    # 6); the lint finding set of the tree is therefore exactly
+    # the wider claim, is the fault lint cannot see; the
+    # lint finding set of the tree is therefore exactly
     # DP01 on the lantern-keeper page (fault 2) and LO01 at wiki
     # level (fault 3), and no other finding of any code on any page.
     from brainstew.lint import LintMode, run_lint
@@ -395,7 +382,7 @@ def test_shipped_example_carries_none_of_the_faulty_fixture_faults():
         assert WIDER_CLAIM not in page.read_text(encoding="utf-8")
 
 
-# AC-15: the no edit value text check (Step 13 fix S13-13).
+# the no edit value text check.
 
 _EDIT_HEADING = re.compile(r"^## \[[^\]]+\]\s+edit\s+\|", re.MULTILINE)
 _EDIT_VALUE_PATTERNS = [
@@ -441,9 +428,9 @@ def _schema_text_files():
     return files
 
 
-def test_ac15_no_edit_log_value_anywhere_in_kit_example_or_fixtures():
-    # The shipped kit and its example land at Step 14; until they
-    # stand, this check fails on those missing landings by name.
+def test_no_edit_log_value_anywhere_in_kit_example_or_fixtures():
+    # The shipped kit and its example stand in the tree; this
+    # check names any missing landing by name.
     assert (REPO_ROOT / "AGENTS.md").is_file(), (
         "the shipped schema does not stand: AGENTS.md"
     )
@@ -488,7 +475,7 @@ def test_ac15_no_edit_log_value_anywhere_in_kit_example_or_fixtures():
                 )
 
 
-# AC-17: the checks brief section 10 states.
+# Grammar and packaging checks.
 
 
 def product_sources():
@@ -500,7 +487,7 @@ def product_sources():
     return sources
 
 
-def test_ac17_grammar_level_check():
+def test_grammar_level_check():
     for rel, source in product_sources().items():
         try:
             ast.parse(source, filename=rel, feature_version=(3, 10))
@@ -510,7 +497,7 @@ def test_ac17_grammar_level_check():
             )
 
 
-def test_ac17_pyproject_statement_consistency():
+def test_pyproject_statement_consistency():
     pyproject = REPO_ROOT / "pyproject.toml"
     assert pyproject.is_file(), "pyproject.toml does not stand"
     import tomllib
@@ -548,7 +535,7 @@ def _imports_of(tree):
     return imported
 
 
-def test_ac17_package_check_stdlib_only_no_assert_no_silent_except():
+def test_package_check_stdlib_only_no_assert_no_silent_except():
     for rel, source in product_sources().items():
         tree = ast.parse(source, filename=rel)
         for name in _imports_of(tree):
@@ -569,12 +556,12 @@ def test_ac17_package_check_stdlib_only_no_assert_no_silent_except():
                 assert not silent, rel + " carries a silent except block"
 
 
-# Member presence, rebuilt at Step 13 fix S13-03.
+# Member presence.
 #
 # Form: every product module source is parsed with the standard
-# library ast parser set to the 3.10 grammar, as plan section 2.2
-# states, and every standard library member the product code calls
-# on a module of the brief section 5.10 subset statement is
+# library ast parser set to the 3.10 grammar, and every
+# standard library member the product code calls on a module
+# of the stated subset is
 # collected in every form the code can reach it in: a direct import
 # (import module, import module.submodule, each with or without an
 # alias), a from import (from module import member, from
@@ -588,15 +575,14 @@ def test_ac17_package_check_stdlib_only_no_assert_no_silent_except():
 #
 # Limit, stated exactly: no Python 3.10 interpreter and no complete
 # Python 3.10 standard library member index stands in this build
-# environment (measured at Step 13: the only interpreter on bp-2 is
+# environment (the interpreter measured for this check is
 # Python 3.14.4, and no python3.10 stands on the path), so this
 # check does not and cannot establish presence in Python 3.10 in
 # full. What it establishes is the collection completeness above,
 # the absence of every recorded post 3.10 addition in the table,
 # and presence in the running interpreter. Full establishment of
-# presence in Python 3.10 stands owed to a step holding a 3.10
-# interpreter or a complete 3.10 member index, in the form of the
-# J-06 floor execution carry at plan section 13, and no part of
+# presence in Python 3.10 stands owed to a run holding a 3.10
+# interpreter or a complete 3.10 member index, and no part of
 # this check is to be read as that establishment.
 
 _POST_310_ADDITIONS = {
@@ -626,7 +612,7 @@ def _collected_stdlib_members(tree):
     # Returns (modules, members): modules is the set of dotted
     # standard library module paths the code imports; members is
     # the set of (module, dotted member chain) pairs the code
-    # reaches on a module of the brief section 5.10 subset, in any
+    # reaches on a module of the stated subset, in any
     # of the forms named in the section comment above.
     aliases = {}
     modules = set()
@@ -676,7 +662,7 @@ def _collected_stdlib_members(tree):
     return modules, members
 
 
-def test_ac17_member_presence_and_feature_check():
+def test_member_presence_and_feature_check():
     import importlib
 
     for rel, source in product_sources().items():
@@ -708,7 +694,7 @@ def test_ac17_member_presence_and_feature_check():
                 )
                 target = getattr(target, part)
         # Feature check: no post 3.10 only module or member named in
-        # the brief section 5.10 list of exclusions stands in use.
+        # the stated list of exclusions stands in use.
         imported = _imports_of(tree)
         assert "tomllib" not in imported, rel + " imports tomllib"
         for node in ast.walk(tree):

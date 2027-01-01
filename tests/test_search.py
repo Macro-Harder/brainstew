@@ -1,37 +1,28 @@
-"""Search contract tests, Step 13.
+"""Search contract tests.
 
-Slice: S-04 (search). Acceptance row: AC-11, search contract, with
-the IM-04 executable two way scoring comparison of plan section 2.3
-standing under the same row. Written by brainstew-build-02, Write
-tests member 2.
-
-Covered, from brief sections 5.5 and 5.8 and plan section 2.2 row
-AC-11: any term matching with the separating case (a search for lint
+Covered: any term matching with the separating case (a search for lint
 matches a page whose only occurrence is the word linting, at body
 weight); the comma carrying term case (a term carrying a comma at
-its start or its end, stripped at the term edges under plan opening
-18 and matching in the form the plain term matches); tag matching
-with no occurrence counted across a tag boundary; the weights of
-brief section 5.8 with the per field caps; both tie breaks; the
-limit; the legend line; date display with the latest as-of date; the
-unreadable and skipped page counts in the header; the AN-09 stray
-fixture pin for the search header; and the no hit term.
+its start or its end, stripped at the term edges and matching in
+the form the plain term matches); tag matching with no occurrence
+counted across a tag boundary; the scoring weights with the per
+field caps; both tie breaks; the limit; the legend line; date
+display with the latest as-of date; the unreadable and skipped
+page counts in the header; the stray fixture pin for the search
+header; and the no hit term.
 
 The search behaviour fixture family stands inside this file as
-generate_search_family, over the recorded seed list 1301, 1302,
-1303 of tests/fixture-seeds.md (plan section 2.2). No other seed is
-used in this file.
+generate_search_family, over the fixed seed list 1301, 1302, 1303.
+No other seed is used in this file.
 
-The IM-04 second computation stands in this file as
-second_computation, written from brief section 5.8 alone: it states
-the weights and sort rules directly, in its own words and code, and
-imports no product scoring code and no product module at all. The
-comparison test constructs its fixture at run time from the shipped
-example tree plus the family members, once the example exists.
+The independent second computation stands in this file as
+second_computation: it states the weights and sort rules directly,
+in its own words and code, and imports no product scoring code and
+no product module at all. The comparison test constructs its
+fixture at run time from the shipped example tree plus the family
+members.
 
-These tests run the product through its command line only. At
-Step 13 no product code exists, so every test here fails on the
-missing product and on nothing else.
+These tests run the product through its command line only.
 """
 
 import os
@@ -115,7 +106,7 @@ def parse_header(output):
         if ": " not in line:
             break
         key, _, value = line.partition(": ")
-        if key in ("root", "command", "hits", "limit", "unreadable",
+        if key in ("root", "command", "hits", "matched", "limit", "unreadable",
                    "skipped", "stray markdown", "stray other"):
             header[key] = value
         else:
@@ -196,10 +187,10 @@ def generate_search_family(seed):
 
 
 # ----------------------------------------------------------------
-# IM-04 second computation, from brief section 5.8 alone.
+# Independent second computation of the scoring rules.
 #
-# The query is split on whitespace and lower cased; the punctuation
-# of plan opening 18 is stripped from the start and the end of each
+# The query is split on whitespace and lower cased; edge
+# punctuation is stripped from the start and the end of each
 # term and from nowhere else, and a term reduced to nothing is
 # dropped. A term matches a field when the lower cased field text
 # contains the term as a substring occurrence. Weights: the title
@@ -224,8 +215,7 @@ def second_computation_terms(query):
 
 
 def _overlapping_count(text, term):
-    # Brief section 5.8 counting, in the overlapping reading of
-    # Step 15 item R15-09: every substring occurrence counts,
+    # Overlapping counting: every substring occurrence counts,
     # including occurrences that share a character.
     if not term:
         return 0
@@ -347,7 +337,7 @@ def test_tag_weight_and_no_occurrence_across_a_tag_boundary(tmp_path):
 def test_one_term_can_reach_at_most_43(tmp_path):
     page = base_page(
         "full-page", "ferry", "ferry ferry ferry",
-        "ferry ferry ferry\n", tags=["ferry", "ferry", "ferry"],
+        "ferry ferry ferry\n", tags=["ferry", "ferry-a", "ferry-b"],
     )
     root = make_wiki(tmp_path, [page])
     result = run_search(root, "ferry")
@@ -514,7 +504,7 @@ def test_search_family_members_match_the_second_computation(tmp_path):
 
 
 # ----------------------------------------------------------------
-# IM-04: the comparison against the shipped example plus family
+# The comparison against the shipped example plus family
 # ----------------------------------------------------------------
 
 def _parse_example_page(path, folder_type):
@@ -550,11 +540,11 @@ def _parse_example_page(path, folder_type):
     }
 
 
-def test_im04_comparison_example_plus_family(tmp_path):
+def test_comparison_example_plus_family(tmp_path):
     example_wiki = BUILD_ROOT / "wiki"
     assert example_wiki.is_dir(), (
         "the shipped example tree does not stand yet; it lands with "
-        "the product at Step 14, so the IM-04 comparison cannot run"
+        "the shipped example tree, so the comparison cannot run"
     )
     pages = []
     folder_type = {
@@ -612,12 +602,12 @@ def test_im04_comparison_example_plus_family(tmp_path):
 
 
 # ----------------------------------------------------------------
-# Step 15 round 1 cure, brainstew-fix-16 (search.py item)
+# Regression case for overlapping occurrence counting
 # ----------------------------------------------------------------
 
-def test_r15_09_overlapping_occurrences_are_counted(tmp_path):
-    # R15-09: brief section 5.8 counts substring occurrences, in
-    # the overlapping reading. The term aa stands in the text aaa
+def test_overlapping_occurrences_are_counted(tmp_path):
+    # Substring occurrences count in the overlapping reading.
+    # The term aa stands in the text aaa
     # twice in the summary and twice in the body, so the page
     # scores 2 * 5 + 2 * 1 = 12, not the 6 of a non overlapping
     # count.

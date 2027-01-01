@@ -1,13 +1,9 @@
-"""Parser property harness tests, Step 13, plan section 11.1.
+"""Parser property harness tests.
 
-Slices: S-02 (frontmatter parser) and S-05 (log grammar parser).
-Acceptance rows: AC-9 and AC-12, in their harness form. Written by
-brainstew-build-02, Write tests member 2. This file holds the
-parser property sections only; the output safety section is
-appended after these sections by brainstew-build-03, one writer to
-the file at a time.
+This file holds the parser property sections and the output
+safety section.
 
-Properties, as sealed in evidence/quality/seal.json:
+Properties:
 - FM-P1 (invariant, frontmatter): for every generated page file the
   oracle classifies as valid, parsing returns exactly the field
   mapping the generator declared.
@@ -17,15 +13,15 @@ Properties, as sealed in evidence/quality/seal.json:
 - LG-P1 (invariant, log grammar): for every generated log file the
   oracle classifies as valid, the log parse returns exactly the
   whole entries the generator declared, in file order, with the
-  count and filter forms of OP-8 checked at command level on a
+  count and filter forms checked at command level on a
   sample of cases in this file.
 - LG-P2 (metamorphic, log grammar): two log files that differ only
   by blank lines between entries parse to the same entry sequence,
   and a log file extended by one well formed appended entry, in
-  the OP-5 append form, parses to the prior sequence with the new
+  the append form, parses to the prior sequence with the new
   entry last.
 
-Floors, as sealed: at least 1,000 generated valid inputs and at
+Floors: at least 1,000 generated valid inputs and at
 least 1,000 randomly damaged inputs classified invalid, per
 property and per parser. A damaged input the oracle classifies as
 valid must be accepted and must satisfy the property: its parse
@@ -34,25 +30,25 @@ damaged text (for frontmatter, the full field mapping over title,
 type, summary, sources, updated and tags, in the FM-P1 and FM-P2
 forms; for the log, the full parsed entry sequence, in the LG-P1
 and LG-P2 forms), and it does not count toward the invalid floor.
-The pre parse normalisation cases of the seal (CRLF and CR line
+The pre parse normalisation cases (CRLF and CR line
 endings, fence lines carrying trailing spaces) are valid cases and
 never count toward the invalid floor; a frontmatter line indented
 with a tab is an indented line and is FM02.
 
 Oracles: tests/frontmatter_oracle.py and tests/log_oracle.py,
-written by the Audit test unit from brief sections 5.3 and 5.4.
+written independently of the product parsers.
 A case an oracle cannot classify fails the run: the helpers in
 this file turn any oracle error or unexpected oracle answer into
 a test failure naming the case, and there is no unknown quota.
 
-Hang and crash rules: product_hang_seconds stands at 30 in the
-seal; every single product parse in this file is timed and must
+Hang and crash rules: the hang bound stands at 30 seconds;
+every single product parse in this file is timed and must
 finish inside that bound. No generated input, valid or invalid,
 may produce a traceback or an unclassified failure from either
 parser: a product call that raises is a harness failure in its own
 right, and these tests fail on it in that form.
 
-Product forms read here, as plan section 3 fixes them:
+Product forms read here:
 parse_frontmatter (brainstew/frontmatter.py) returns a
 FrontmatterResult whose variant is named Parsed (holding the field
 values) or Faulted (holding the findings, each finding carrying
@@ -63,14 +59,10 @@ findings, LG01 or LG02 for a log fault). Damaged cases stand in
 the form they were damaged in: text cases as text, and the invalid
 encoding case as bytes, and the parser must answer with its
 faulted variant for every oracle invalid case in either form,
-never by raising. Field values are read under the names the plan
-shape states (title, type, summary, sources, updated, tags), list
-values as sequences of str; log entries are read under the plan
-shape names (date, op, title, heading_line, body_lines), with the
+never by raising. Field values are read under the names (title, type, summary, sources, updated, tags), list
+values as sequences of str; log entries are read under the names (date, op, title, heading_line, body_lines), with the
 date read as its ISO form and the op as its lower case value.
 
-At Step 13 no product code exists, so every test here fails on the
-missing product modules and on nothing else.
 """
 
 import random
@@ -117,7 +109,7 @@ def oracle_log(data):
 
 
 # ----------------------------------------------------------------
-# Product access: a missing product is the Step 13 failure form
+# Product access: a missing product is a failure
 # ----------------------------------------------------------------
 
 def load_frontmatter_parser():
@@ -125,8 +117,7 @@ def load_frontmatter_parser():
         from brainstew.frontmatter import parse_frontmatter
     except ImportError as exc:
         raise AssertionError(
-            "the product frontmatter parser does not stand; it lands "
-            "at Step 14 (%s)" % (exc,)
+            "the product frontmatter parser does not stand (%s)" % (exc,)
         )
     return parse_frontmatter
 
@@ -136,8 +127,7 @@ def load_log_parser():
         from brainstew.log import parse_log
     except ImportError as exc:
         raise AssertionError(
-            "the product log parser does not stand; it lands at "
-            "Step 14 (%s)" % (exc,)
+            "the product log parser does not stand (%s)" % (exc,)
         )
     return parse_log
 
@@ -155,7 +145,7 @@ def timed_call(function, argument, label):
     if elapsed > HANG_SECONDS:
         raise AssertionError(
             "product parser took %.2f seconds on a %s case, over "
-            "the sealed hang bound of %d" % (elapsed, label, HANG_SECONDS)
+            "the stated hang bound of %d" % (elapsed, label, HANG_SECONDS)
         )
     return result
 
@@ -253,7 +243,7 @@ def declared_frontmatter(case):
 def fm_oracle_mapping(damaged):
     """The full field mapping the frontmatter oracle reads from a
     damaged case it classifies as valid, over every field the
-    brief section 5.3 mapping names (title, type, summary, sources,
+    the stated mapping names (title, type, summary, sources,
     updated, tags), read with the oracle module's own scalar and
     list parsers. A damaged case the oracle classifies as valid
     does not in general carry the undamaged case's declared
@@ -301,7 +291,7 @@ def fm_oracle_mapping(damaged):
 
 
 # ----------------------------------------------------------------
-# Frontmatter mutations, in the sealed forms of plan section 11.1
+# Frontmatter mutations, in the stated forms
 # ----------------------------------------------------------------
 
 def _fm_lines(case):
@@ -523,7 +513,7 @@ def test_frontmatter_p2_damaged_invalid_floor():
 
 
 # ----------------------------------------------------------------
-# Log mutations, in the sealed forms of plan section 11.1
+# Log mutations, in the stated forms
 # ----------------------------------------------------------------
 
 def lg_mutate_empty(case, rng, step):
@@ -656,11 +646,10 @@ def lg_oracle_entries(damaged):
 
 
 def lg_check_damaged(parse_log, floor):
-    # Correction under DQ-PROP-01 (Step 16, item F16-02): a damaged
-    # case whose only fault is date order, as the date order
-    # insertion mutation in lg_mutate_insertion makes, is valid for
-    # the log grammar parser under brief sections 5.5 and 5.7 and
-    # plan OP-8. The oracle classifies it as valid, this check
+    # A damaged case whose only fault is date order, as the
+    # date order insertion mutation in lg_mutate_insertion
+    # makes, is valid for the log grammar parser. The oracle
+    # classifies it as valid, this check
     # parses it and compares its entries in file order through
     # lg_oracle_entries, and it does not count toward the invalid
     # floor. LO01 in lint stands as the report of the same fault.
@@ -723,7 +712,7 @@ def test_log_grammar_p1_valid_entries_floor():
 
 
 def test_log_grammar_p1_damaged_invalid_floor():
-    # Damaged floor under the brief classification stated in
+    # Damaged floor under the classification stated in
     # lg_check_damaged: date order alone is not grammar invalid.
     parse_log = load_log_parser()
     lg_check_damaged(parse_log, INVALID_FLOOR)
@@ -757,14 +746,14 @@ def test_log_grammar_p2_blank_lines_and_append_metamorphic():
 
 
 def test_log_grammar_p2_damaged_invalid_floor():
-    # Damaged floor under the brief classification stated in
+    # Damaged floor under the classification stated in
     # lg_check_damaged: date order alone is not grammar invalid.
     parse_log = load_log_parser()
     lg_check_damaged(parse_log, INVALID_FLOOR)
 
 
 def test_log_grammar_p1_command_form_sample(tmp_path):
-    # OP-8 at command level, on a small sample of generated cases:
+    # at command level, on a small sample of generated cases:
     # the count returned is the count of whole entries matching the
     # filter applied, and the filter is named in the output.
     build_root = Path(__file__).resolve().parents[1]
@@ -803,14 +792,11 @@ def test_log_grammar_p1_command_form_sample(tmp_path):
 
 
 # ------------------------------------------------------------------
-# Output safety section (plan section 11.5), appended by
-# brainstew-build-03, Write tests member 3, after the parser
-# property sections above stand committed. One writer to this file
-# at a time; the tree was checked before this append.
+# Output safety section.
 #
-# The test below runs the sealed command through the harness of
+# The test below runs the stated command through the harness of
 # tests/output_safety_harness.py and checks the kill variants and
-# the successful publish. The sealed command is, in exact list form:
+# the successful publish. The stated command is, in exact list form:
 # python3 -m brainstew lint --strict --root
 # tests/fixtures/output-safety-wiki, run with the product tree root
 # as working directory. The claim checked is a property of the
@@ -822,7 +808,7 @@ import sys as _osh_sys
 from pathlib import Path as _OshPath
 
 _OSH_ROOT = _OshPath(__file__).resolve().parents[1]
-_OSH_SEALED = [
+_OSH_COMMAND = [
     _osh_sys.executable, "-m", "brainstew", "lint", "--strict",
     "--root", "tests/fixtures/output-safety-wiki",
 ]
@@ -831,14 +817,14 @@ _OSH_PRESEED = b"preseeded bytes standing in for an earlier report\n"
 
 def _osh_direct_run():
     result = _osh_subprocess.run(
-        _OSH_SEALED, cwd=str(_OSH_ROOT), capture_output=True, timeout=30
+        _OSH_COMMAND, cwd=str(_OSH_ROOT), capture_output=True, timeout=30
     )
     assert b"No module named" not in result.stderr, (
         "the product package did not run: "
         + result.stderr.decode("utf-8", "replace")
     )
     assert result.returncode == 0, (
-        "the uninterrupted control run of the sealed command must "
+        "the uninterrupted control run of the stated command must "
         "exit 0 over the output safety wiki: "
         + result.stderr.decode("utf-8", "replace")
     )
@@ -852,7 +838,7 @@ def _osh_harness_run(final_path, kill_name=None):
     ]
     if kill_name is not None:
         argv += ["--kill", kill_name]
-    argv += ["--"] + _OSH_SEALED
+    argv += ["--"] + _OSH_COMMAND
     return _osh_subprocess.run(
         argv, cwd=str(_OSH_ROOT), capture_output=True, timeout=30
     )
@@ -910,17 +896,15 @@ def test_output_safety_kill_variants(tmp_path):
 
 
 # ------------------------------------------------------------------
-# The unsealed second output safety case (plan section 11.5),
-# added at Step 13 fix S13-12 by brainstew-build-03, in this
-# section's form. The fixture page is test material constituted
-# by the test at run time in a temporary wiki (no named fixture
-# file stands for this case; that is the form recorded in
-# records/STEP-13-build-03-fix.md). The page's title and summary
+# The second output safety case. The fixture page is test
+# material constituted by the test at run time in a temporary
+# wiki, with no named fixture file for this case. The page's
+# title and summary
 # carry U+2028, U+2029, and U+202E. The page is run through search
 # and through lint; every printed hit line and finding line must
 # show those characters in escaped form, the literal backslash-u
-# sequences \u2028, \u2029, and \u202e, under brief section 7
-# Boundary 3 in its Step 12 cured form (the category set Cc, Cf,
+# sequences \u2028, \u2029, and \u202e, under Boundary 3
+# in its stated form (the category set Cc, Cf,
 # Cs, Zl, and Zp). A run printing any of the three raw fails the
 # case. Lines are split on the newline character only in this
 # test, never with splitlines, because a raw U+2028 or U+2029
@@ -1009,7 +993,7 @@ def _osh_assert_no_raw(text, command_name):
         )
 
 
-def test_output_safety_unsealed_escape_case(tmp_path):
+def test_output_safety_second_escape_case(tmp_path):
     root = _osh_make_escape_wiki(tmp_path / "escape-wiki")
     # Search leg: the hit line for the escape page carries its
     # summary, so that line must show all three characters in

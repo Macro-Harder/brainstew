@@ -1,7 +1,6 @@
-"""Slice S-02, frontmatter grammar. AC-9.
+"""Frontmatter grammar contract tests.
 
-Covers, from DESIGN-BRIEF.md section 5.3 and DESIGN-PLAN.md sections
-3.1, 3.2, and opening 4: every frontmatter finding code (FM01, FM02)
+Covers every frontmatter finding code (FM01, FM02)
 and its boundary, the field set, the quoting rule, the raw path form,
 the slug form, and the calendar date rule. Valid forms are accepted at
 the data-shape level: parse_frontmatter returns the Parsed variant of
@@ -9,9 +8,8 @@ FrontmatterResult, and a grammar fault returns the Faulted variant
 holding Finding values, raising nothing.
 
 The frontmatter and page form family generator stands in this file.
-Its seed list is the recorded list of plan section 2.2, written in
-tests/fixture-seeds.md by the fixture seeds act: 1101, 1102, 1103.
-No seed outside that list is used here.
+Its seed list stands at 1101, 1102, 1103. No seed outside
+that list is used here.
 
 Product modules are imported inside test bodies, never at module
 level, so this file collects cleanly while the product does not exist
@@ -67,7 +65,7 @@ def payload_fields(result):
 
 def parsed_values(result):
     """Extract the parsed field values from a Parsed result, in any of
-    the forms plan section 3.2 allows: fields held directly on the
+    the forms the result allows: fields held directly on the
     variant, or held in one mapping or record value on the variant."""
     direct = payload_fields(result)
     if "title" in direct:
@@ -101,8 +99,8 @@ def parse(text):
 
 
 # ---------------------------------------------------------------------
-# Calendar date rule: validate_date, the one shared validator
-# (plan opening 7). A real calendar date in YYYY-MM-DD form parses;
+# Calendar date rule: validate_date, the one shared validator.
+# A real calendar date in YYYY-MM-DD form parses;
 # every other text returns None.
 # ---------------------------------------------------------------------
 
@@ -153,7 +151,7 @@ def test_validate_date_rejects_non_dates_and_wrong_forms(text):
 
 
 # ---------------------------------------------------------------------
-# Acceptances at the data-shape level (plan sections 3.1 and 3.2)
+# Acceptances at the data-shape level
 # ---------------------------------------------------------------------
 
 
@@ -290,7 +288,7 @@ def test_fence_line_with_trailing_spaces_is_a_fence_line():
 
 
 # ---------------------------------------------------------------------
-# FM01: the block or the field does not stand (plan opening 4)
+# FM01: the block or the field does not stand
 # ---------------------------------------------------------------------
 
 
@@ -323,7 +321,7 @@ def test_missing_required_field_is_fm01(key):
 
 
 # ---------------------------------------------------------------------
-# FM02: what stands is not valid (plan opening 4)
+# FM02: what stands is not valid
 # ---------------------------------------------------------------------
 
 
@@ -378,7 +376,7 @@ def test_updated_value_not_a_real_calendar_date_is_fm02(bad_date):
 
 
 # ---------------------------------------------------------------------
-# Sources emptiness rules by page kind (brief section 5.3)
+# Sources emptiness rules by page kind
 # ---------------------------------------------------------------------
 
 
@@ -418,7 +416,7 @@ def test_nonempty_sources_for_a_synthesis_page_parse():
 
 
 # ---------------------------------------------------------------------
-# Raw path form (brief section 5.3): raw/<name>, one path step, the
+# Raw path form: raw/<name>, one path step, the
 # stated character set, beginning with a letter or a digit, no space
 # and no comma. A source page sources entry outside it is FM02.
 # ---------------------------------------------------------------------
@@ -453,7 +451,7 @@ def test_sources_entry_outside_the_raw_path_form_is_fm02(bad):
 
 
 # ---------------------------------------------------------------------
-# Slug form (brief section 5.3), exercised through the sources entries
+# Slug form, exercised through the sources entries
 # of non-source pages: a lower-case stem of letters, digits, and
 # hyphens, beginning with a letter and ending with a letter or digit.
 # ---------------------------------------------------------------------
@@ -492,7 +490,7 @@ def test_sources_entry_outside_the_slug_form_is_fm02(bad):
 
 
 # ---------------------------------------------------------------------
-# Tag character form (brief section 5.3): a lower-case word of letters,
+# Tag character form: a lower-case word of letters,
 # digits, and hyphens, beginning with a letter. Outside it is FM02.
 # ---------------------------------------------------------------------
 
@@ -515,7 +513,7 @@ def test_tag_outside_its_character_form_is_fm02(bad):
 
 
 # ---------------------------------------------------------------------
-# Type field values (brief section 5.3): one of the four page kinds.
+# Type field values: one of the four page kinds.
 # ---------------------------------------------------------------------
 
 
@@ -543,8 +541,8 @@ def test_type_value_outside_the_four_kinds_is_fm02():
 # Members are generated only from the recorded seeds. The generator
 # adds members inside the named acceptance case classes: valid pages
 # in the quoting and list forms, and pages carrying one FM02 fault.
-# The fault members cycle, by index, over the FM02 classes of plan
-# section 3.5 opening 4 beyond the missing-field FM01 class: an
+# The fault members cycle, by index, over the FM02 classes
+# beyond the missing-field FM01 class: an
 # impossible updated date, an unknown key, a duplicate key, an
 # indented frontmatter line, a line without a colon, a sources entry
 # outside its stated form, a tag outside its character form, and a

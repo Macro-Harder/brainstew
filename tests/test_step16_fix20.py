@@ -1,19 +1,19 @@
-"""Step 16 fix-20 tests: F16-03, F16-07, F16-09, F16-13, F16-15 and F16-16.
+"""Console entry point and exit form tests.
 
-F16-03: the console entry point main, called with no argument as an
+- The console entry point main, called with no argument as an
 installed console script calls it, runs the product as the module
 form does.
-F16-07: a no hit search exits 1 with the header printed, as the
-brief section 5.5 exit table states, while a log filter returning
+- A no hit search exits 1 with the header printed, as the
+exit code table states, while a log filter returning
 zero entries exits 0.
-F16-13: a repeated valued option is refused with a usage error at
+- A repeated valued option is refused with a usage error at
 exit 2, on the two measured cases, --op and --limit.
-F16-09: a lint run over a wiki with one short page names that page
+- A lint run over a wiki with one short page names that page
 on its coverage line.
-F16-15: a search at --limit 0 prints a header whose hit count
+- A search at --limit 0 prints a header whose hit count
 counts the hit rows the run prints, so the count and the rows
 agree.
-F16-16: a mistyped subcommand is refused at exit 2 with an error
+- A mistyped subcommand is refused at exit 2 with an error
 that names the available subcommands.
 """
 
@@ -102,14 +102,28 @@ def test_repeated_op_refused_exit_2(tmp_path):
     root = make_wiki(tmp_path / "w")
     result = run_cli(["log", "--op", "ingest", "--op", "lint"], root)
     assert result.returncode == 2
-    assert "usage" in result.stderr
+    assert "--op given more than once: lint" in result.stderr
 
 
 def test_repeated_limit_refused_exit_2(tmp_path):
     root = make_wiki(tmp_path / "w")
     result = run_cli(["search", "alpha", "--limit", "1", "--limit", "2"], root)
     assert result.returncode == 2
-    assert "usage" in result.stderr
+    assert "--limit given more than once: 2" in result.stderr
+
+
+def test_repeated_count_names_repeated_value_exit_2(tmp_path):
+    root = make_wiki(tmp_path / "w")
+    result = run_cli(["log", "-n", "1", "-n=2"], root)
+    assert result.returncode == 2
+    assert "-n given more than once: 2" in result.stderr
+
+
+def test_repeated_root_same_position_names_value_exit_2(tmp_path):
+    root = make_wiki(tmp_path / "w")
+    result = run_cli(["--root", "first", "--root=second", "lint"], root)
+    assert result.returncode == 2
+    assert "--root given more than once: second" in result.stderr
 
 
 SHORT_PAGE = """---
