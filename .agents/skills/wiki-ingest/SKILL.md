@@ -26,9 +26,9 @@ Worked log entry for this workflow, in its exact form:
 ```markdown
 ## [2026-12-30] ingest | River Ferry example ingested
 - Read raw/river-ferry.txt in full.
-- Created river-ferry, river-ferry-entity, crossing-schedule, and river-ferry-overview.
+- Created river-ferry, river-ferry-entity, and crossing-schedule.
 - Updated wiki/index.md and appended this entry to wiki/log.md.
-- Spot check: river-ferry on "The ferry crosses", river-ferry-entity on "The ferry boat", crossing-schedule on "The first crossing", river-ferry-overview on "The ferry links".
+- Spot check: river-ferry on "The ferry crosses", river-ferry-entity on "Kingfisher carries", crossing-schedule on "The first crossing".
 - Baseline strict lint before the first write: exit 0, 0 errors, 0 warnings, no pre-existing findings.
 - Closing strict lint: exit 0, 0 errors, 0 warnings.
 ```

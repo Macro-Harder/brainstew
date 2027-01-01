@@ -18,13 +18,13 @@ The kit also ships a small command line tool, in the Python package `brainstew`,
 
 ## Install
 
-You need Python 3.10 or later and pip. From the kit root, run:
+You need Python 3.10 or later and pip. The 3.10 floor is stated and derived from the code, and the install is proved on Python 3.14.4; running on Python 3.10 itself has not been execution tested. From the kit root, run:
 
 ```sh
 pip install -e .
 ```
 
-That one step installs the package and a console command named `wiki`. Every command can also be run in module form as `python3 -m brainstew`, with the same arguments. The two forms are used interchangeably below.
+That install needs network access or a pip cache that already holds the setuptools build backend named in `pyproject.toml`, because pip builds the package from this source tree and no wheel ships in the tree. In a fresh environment with neither network access nor that cache, the install cannot build the backend and stops before the `wiki` command stands. That one step installs the package and a console command named `wiki`. Every command can also be run in module form as `python3 -m brainstew`, with the same arguments. The two forms are used interchangeably below.
 
 To run the tests, install pytest as well and run the primary test command from the kit root:
 
@@ -35,7 +35,7 @@ python3 -m pytest tests/
 
 ## Use the commands
 
-Each command takes a `--root` option naming the wiki root. The default root is the current directory. The option is accepted before or after the subcommand, and where it stands in both positions, the value after the subcommand wins. Every command output names the root it operated on.
+Each command takes a `--root` option naming the wiki root. The default root is the current directory, so running a command from the wrong directory operates on that directory as the wiki root. The tool names the root in its output, but it does not check that the root is the wiki you meant, and it asks for no confirmation before reading it. Check the named root when the result looks wrong. The option is accepted before or after the subcommand, and where it stands in both positions, the value after the subcommand wins. A valued option given more than once in one position is refused at exit 2, and the error line names the option and the repeated value; the `--root` in both positions is not a repetition. Every command output names the root it operated on.
 
 Check the wiki structure and citation presence:
 
@@ -52,7 +52,7 @@ Search the pages:
 wiki search ferry --limit 10 --root .
 ```
 
-A page matches when any query term matches, case insensitively, as a substring of its title, summary, tags, or body. Hits are scored, with title matches weighing most, and each hit line shows the page slug, its type, its score, its summary, and its updated date. `--limit 0` returns the header only, with the full matched page count in the header.
+A page matches when any query term matches, case insensitively, as a substring of its title, summary, tags, or body. Hits are scored, with title matches weighing most, and each hit line shows the page slug, its type, its score, its summary, and its updated date. The search header names the root and the command, then gives `hits`, `matched`, and `limit` lines. On a search that returns hit lines, `hits` is the number of hit lines returned and `matched` is the full number of pages that matched. The default limit is 10. When `matched` stands above `hits`, more pages matched than are shown, and a larger `--limit` returns more of them. `--limit 0` returns the header only, with the full matched page count in the header. `--limit 0` with at least one match exits 0, and `--limit 0` with no match exits 1, the same exit codes as a search that returns hits or finds none.
 
 Read the log:
 
@@ -61,7 +61,7 @@ wiki log -n 10 --root .
 wiki log -n 5 --op ingest --root .
 ```
 
-Entries come back in file order, newest last. The `--op` option filters to one operation: `ingest`, `query`, or `lint`. A value of `-n 0` returns the header only.
+Entries come back in file order, newest last. The `--op` option filters to one operation: `ingest`, `query`, or `lint`. A value of `-n 0` returns the header only, at exit 0, reads and parses no entries, and a malformed log does not block it; every other log read parses the whole log file.
 
 Exit codes follow one table for the three commands. Exit 0 means success: lint found no errors, search returned at least one hit, or log returned its entries or a valid empty result under the filter. A log filter that matches no entries is a valid empty result and stands at exit 0. Exit 1 means a command specific failure: lint found one or more errors, search found no hits, or the log file could not be read as log entries. A search with no hits stands at exit 1 under this table. It is not a fault in the wiki and it is not an internal failure. Exit 1 also covers an unexpected internal failure, which prints one error line and no traceback. Exit 2 means a usage fault or a refused root, such as a root reached through a symlink.
 
@@ -129,6 +129,7 @@ The raw source `raw/river-ferry.txt` stays when the pages are removed. Raw mater
 
 - Lint proves structure and citation presence only, never citation support or claim truth. The citation coverage figure measures citation presence in counted body text only. It does not judge support, and it does not cover headings, code, or blockquote lines.
 - No tool in this version detects a change in a file under `raw/`. Lint stays clean over a stale or swapped raw copy, and a reviewer comparing hashes is what catches it in practice.
+- Upgrading a standing wiki: this version promises no upgrade path and no conversion duty for a wiki started from this kit, as `AGENTS.md` states. The tool is read only and never writes to the wiki, so reinstalling the tool with `pip install -e .` from the kit root changes no wiki page. Before and after a reinstall, run `wiki lint --strict --root .` over the standing wiki and compare the results; that lint check is the compatibility check this version offers, and it promises nothing beyond what the schema states. If a reinstall fails part way and leaves no wiki command, run the plain recovery reinstall, `pip install -e .` from the kit root, and then run the strict lint check again; the recovery reinstall restores the command and touches no wiki content.
 - The root confirmation duty compares two identifiers only. It does not detect a wrong wiki, and no command output claims that it does.
 
 ## License

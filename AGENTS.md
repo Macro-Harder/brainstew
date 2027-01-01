@@ -73,9 +73,9 @@ One worked entry stands here for each operation the log records. The ingest form
 ```markdown
 ## [2026-12-30] ingest | River Ferry example ingested
 - Read raw/river-ferry.txt in full.
-- Created river-ferry, river-ferry-entity, crossing-schedule, and river-ferry-overview.
+- Created river-ferry, river-ferry-entity, and crossing-schedule.
 - Updated wiki/index.md and appended this entry to wiki/log.md.
-- Spot check: river-ferry on "The ferry crosses", river-ferry-entity on "The ferry boat", crossing-schedule on "The first crossing", river-ferry-overview on "The ferry links".
+- Spot check: river-ferry on "The ferry crosses", river-ferry-entity on "Kingfisher carries", crossing-schedule on "The first crossing".
 - Baseline strict lint before the first write: exit 0, 0 errors, 0 warnings, no pre-existing findings.
 - Closing strict lint: exit 0, 0 errors, 0 warnings.
 ```
@@ -85,8 +85,8 @@ The query form:
 ```markdown
 ## [2026-12-30] query | A question answered and filed
 - Searched the wiki and read the selected pages in full.
-- Filed the answer as a synthesis page and updated wiki/index.md.
-- Spot check recorded in this entry for each page the filing created or updated.
+- Filed the answer as river-ferry-overview and updated wiki/index.md.
+- Spot check: river-ferry-overview on "The Kingfisher carries".
 - Closing strict lint: exit 0, 0 errors, 0 warnings.
 ```
 

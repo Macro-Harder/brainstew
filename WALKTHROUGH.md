@@ -10,6 +10,8 @@ Install the kit from the kit root:
 pip install -e .
 ```
 
+If you are reinstalling over a standing wiki rather than starting fresh, the same install form applies, `pip install -e .` from the kit root. This version promises no upgrade path and no conversion duty for a wiki started from this kit, the tool is read only and never writes to the wiki, and the compatibility check this version offers is strict lint before and after the reinstall, with the results compared. Nothing beyond what `AGENTS.md` states is promised.
+
 The starting files are:
 
 - `raw/river-ferry.txt`, the one raw source. Raw files are read only.
@@ -63,4 +65,4 @@ On the shipped example this run stands at exit 0. When a lint run does report fi
 python3 -m brainstew log -n 3 --root .
 ```
 
-That command returns the most recent entries in file order, including the entries that record this example and its later corrections. The walk is complete: one raw source read in full, three pages created by ingest, one cited answer filed as a synthesis page, and a closing strict lint standing clean over the whole wiki.
+That command returns the three most recent entries, the 2026-12-31 lint entries that record the correction and the two later amendments, in file order, newest last. The ingest and query entries that record this example stand earlier in the log, before those three. The walk is complete: one raw source read in full, three pages created by ingest, one cited answer filed as a synthesis page, and a closing strict lint standing clean over the whole wiki.
