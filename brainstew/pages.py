@@ -195,7 +195,10 @@ RootResult = Resolved | Refused | MissingTying
 
 _HEADING_LINE = re.compile(r"^\s{0,3}#{1,6}(\s|$)")
 _INDEX_ENTRY = re.compile(r"^- \[\[([^\]]+)\]\] - (.*)$")
-_AS_OF = re.compile(r"as of ([0-9]{4}-[0-9]{2}-[0-9]{2})")
+# The stamp words are matched case-insensitively, by case folding
+# of the phrase: a stamp that opens a sentence is written As of,
+# and no governing text states a case-sensitive stamp form.
+_AS_OF = re.compile(r"(?i:as of) ([0-9]{4}-[0-9]{2}-[0-9]{2})")
 _LINK = re.compile(r"\[\[([^\]]*)\]\]")
 
 
@@ -249,7 +252,7 @@ def _scan_body(
         line = _strip_code_spans(raw_line)
         for match in _LINK.finditer(line):
             target = match.group(1)
-            if is_slug(target):
+            if is_slug(target.lower()):
                 links.append(target)
                 sections.append(section)
         for match in _AS_OF.finditer(line):

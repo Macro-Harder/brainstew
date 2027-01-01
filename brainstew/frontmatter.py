@@ -310,12 +310,10 @@ def _gather_rows(
     rows: list[str], stop_row: int
 ) -> tuple[
     dict[str, str | tuple[str, ...]],
-    dict[str, tuple[bool, ...]],
     set[str],
     list[Finding],
 ]:
     collected: dict[str, str | tuple[str, ...]] = {}
-    quoted_marks: dict[str, tuple[bool, ...]] = {}
     seen_keys: set[str] = set()
     problems: list[Finding] = []
     for row in rows[1:stop_row]:
@@ -370,7 +368,6 @@ def _gather_rows(
             if key == "sources" or key == "tags":
                 readings = _read_bracket_value(value_text)
                 collected[key] = tuple(item for item, _mark in readings)
-                quoted_marks[key] = tuple(mark for _item, mark in readings)
             else:
                 collected[key] = _read_single_value(value_text)
         except _ValueProblem as exc:
@@ -380,12 +377,11 @@ def _gather_rows(
                     "value under key " + key + " breaks the value rules: " + str(exc),
                 )
             )
-    return collected, quoted_marks, seen_keys, problems
+    return collected, seen_keys, problems
 
 
 def _later_checks(
     collected: dict[str, str | tuple[str, ...]],
-    quoted_marks: dict[str, tuple[bool, ...]],
     seen_keys: set[str],
 ) -> tuple[list[Finding], datetime.date | None]:
     problems: list[Finding] = []
@@ -421,7 +417,6 @@ def _later_checks(
         entries: tuple[str, ...] = (
             sources_value if isinstance(sources_value, tuple) else ()
         )
-        marks = quoted_marks.get("sources", ())
         if kind == "source":
             if len(entries) == 0:
                 problems.append(
@@ -430,8 +425,8 @@ def _later_checks(
                         "source page must name at least one raw file",
                     )
                 )
-            for entry, was_quoted in zip(entries, marks):
-                if not was_quoted and not is_raw_path(entry):
+            for entry in entries:
+                if not is_raw_path(entry):
                     problems.append(
                         _make_finding(
                             CheckCode.FM02,
@@ -446,8 +441,8 @@ def _later_checks(
                         "synthesis page must name at least one page slug",
                     )
                 )
-            for entry, was_quoted in zip(entries, marks):
-                if not was_quoted and not is_slug(entry):
+            for entry in entries:
+                if not is_slug(entry):
                     problems.append(
                         _make_finding(
                             CheckCode.FM02,
@@ -455,13 +450,12 @@ def _later_checks(
                         )
                     )
     if "tags" in collected:
-        marks = quoted_marks.get("tags", ())
         tags_value = collected["tags"]
         tag_entries: tuple[str, ...] = (
             tags_value if isinstance(tags_value, tuple) else ()
         )
-        for entry, was_quoted in zip(tag_entries, marks):
-            if not was_quoted and not is_tag(entry):
+        for entry in tag_entries:
+            if not is_tag(entry):
                 problems.append(
                     _make_finding(
                         CheckCode.FM02,
@@ -505,8 +499,8 @@ def parse_frontmatter(text: object) -> FrontmatterResult:
                 ),
             )
         )
-    collected, quoted_marks, seen_keys, problems = _gather_rows(rows, stop_row)
-    later, day = _later_checks(collected, quoted_marks, seen_keys)
+    collected, seen_keys, problems = _gather_rows(rows, stop_row)
+    later, day = _later_checks(collected, seen_keys)
     problems.extend(later)
     if problems:
         kind_value = collected.get("type")

@@ -234,11 +234,10 @@ def test_list_item_escape_inside_double_quotes_is_resolved_after_split():
         for k, v in with_field("type", "entity")
     )
     result = parse(page_text(fields))
-    assert variant_name(result) == "Parsed"
-    assert tuple(parsed_values(result)["sources"]) == (
-        "alpha",
-        'beta"gamma',
-        "delta",
+    assert variant_name(result) == "Faulted"
+    assert fault_codes(result) == ["FM02"]
+    assert payload_fields(result)["findings"][0].fault_text == (
+        'sources item fails the slug pattern: beta"gamma'
     )
 
 
@@ -248,11 +247,10 @@ def test_list_item_with_a_comma_inside_double_quotes_is_one_item():
         for k, v in with_field("type", "entity")
     )
     result = parse(page_text(fields))
-    assert variant_name(result) == "Parsed"
-    assert tuple(parsed_values(result)["sources"]) == (
-        "alpha",
-        "beta, gamma",
-        "delta",
+    assert variant_name(result) == "Faulted"
+    assert fault_codes(result) == ["FM02"]
+    assert payload_fields(result)["findings"][0].fault_text == (
+        "sources item fails the slug pattern: beta, gamma"
     )
 
 

@@ -888,6 +888,9 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.flush()
     except BrokenPipeError:
         _silence_stdout()
+    except KeyboardInterrupt:
+        sys.stderr.write("error: .: wiki: internal failure\n")
+        return ExitCode.Failure.value
     return code
 
 
@@ -939,6 +942,11 @@ def _main(argv: list[str]) -> int:
     try:
         runner = cast(Callable[[_Request], int], runners[command])
         return runner(request)
+    except KeyboardInterrupt:
+        sys.stderr.write(
+            f"error: {escape_value(request.root)}: {command_name}: internal failure\n"
+        )
+        return map_exit(command, Outcome.InternalFailure).value
     except Exception as exc:  # the internal failure boundary of the exit table: it writes one error line and returns the mapped exit code, and never prints a traceback
         if isinstance(exc, BrokenPipeError):
             raise
