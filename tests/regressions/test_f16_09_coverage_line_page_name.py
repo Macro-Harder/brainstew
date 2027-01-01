@@ -1,10 +1,9 @@
-"""Regression: F16-09, the coverage line names its page.
+"""Regression: the coverage line names its page.
 
-Step 16 fix register item F16-09. The per page coverage lines
+The per page coverage lines
 in the lint report carried no page name, so a short page could
 not be identified from the report. The cured form names the
 page on its coverage line.
-Broken revision output: 1 failed at pre cure 10c56cb; the per page coverage lines in the lint report carried no page name.
 """
 
 import subprocess

@@ -1,11 +1,10 @@
-"""Regression: F16-03, the installed console entry point.
+"""Regression: the installed console entry point.
 
-Step 16 fix register item F16-03. The installed console command
+The installed console command
 wiki crashed on every run with TypeError: main() missing 1
 required positional argument argv, while the module form worked.
 The cured form runs main with no argument as a console script
 calls it.
-Broken revision output: 1 failed at pre cure e137738; the installed console command wiki crashed on every run with TypeError: main() missing 1 required positional argument argv.
 """
 
 import subprocess

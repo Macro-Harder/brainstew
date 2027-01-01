@@ -1,10 +1,9 @@
-"""Regression: R15-02, an empty root value is refused.
+"""Regression: an empty root value is refused.
 
-Step 15 fix register item R15-02. An empty --root value was
+An empty --root value was
 accepted and silently ran on the current directory. The cured
 form refuses it as a usage fault at exit 2 naming the value as
 empty, and prints nothing on stdout.
-Broken revision output: 1 failed at pre cure 37a3070; an empty root value was accepted and silently ran on the current directory.
 """
 
 import subprocess

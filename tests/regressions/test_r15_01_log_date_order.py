@@ -1,9 +1,8 @@
-"""Regression: R15-01, a log whose only fault is date order.
+"""Regression: a log whose only fault is date order.
 
-Step 15 fix register item R15-01. Date order is lint LO01, not a
+Date order is lint LO01, not a
 log grammar fault, so the log command reads the entries in file
 order at exit 0.
-Broken revision output: 1 failed at pre cure 31d761f; a log whose only fault is date order did not stand read in file order at exit 0.
 """
 
 import subprocess

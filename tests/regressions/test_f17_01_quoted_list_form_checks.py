@@ -1,13 +1,11 @@
-"""Regression: F17-01, double-quoted list items skip the FM02 form checks.
+"""Regression: double-quoted list items skip the FM02 form checks.
 
-Step 17 fix register item F17-01, from records/STEP-17-audit-29.md
-finding F17-29-01. In brainstew/frontmatter.py the later checks
+In brainstew/frontmatter.py the later checks
 applied the raw path form, the slug form, and the tag form only
 where a list item was not written double-quoted (the was_quoted
-guard in _later_checks). DESIGN-BRIEF.md section 5.3 states those
+guard in _later_checks). The stated frontmatter form holds those
 forms for every entry, and tests/frontmatter_oracle.py applies
 them to every value in the list with no quoting exception.
-Broken revision output: Broken revision output: 4 failed, 1 passed at pre cure f8c250a; quoted sources entries outside the slug and raw path forms and a quoted tag outside the tag form each parsed as Parsed with no FM02, while the quoted in-form control passed.
 """
 
 from brainstew.frontmatter import Faulted, Parsed, parse_frontmatter

@@ -1,13 +1,11 @@
-"""Regression: F16-12, a directory standing in place of a tying file.
+"""Regression: a directory standing in place of a tying file.
 
-Source: records/STEP-16-audit-26.md finding A16-26-03 and
-records/STEP-16-fix-register.md item F16-12. A directory standing
+A directory standing
 in place of wiki/log.md was reported as a missing tying file by
 the log command and by lint. The fault that stands is that the
-tying path is not a regular file, which the brief states as a
+tying path is not a regular file, which stands as a
 refusal ground in its not a regular file form: the refusal names
 the file and the ground.
-Broken revision output: 3 failed at pre cure da38294; resolve_root returned MissingTying for the directory case, the log command returned exit 2 with the missing tying file text, and lint returned exit 1 with an LG01 finding carrying the same text.
 """
 
 import subprocess

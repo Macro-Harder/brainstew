@@ -1,14 +1,11 @@
-"""Regression: F17-02, a capitalised as-of stamp is invisible to the scan.
+"""Regression: a capitalised as-of stamp is invisible to the scan.
 
-Step 17 fix register item F17-02, from records/STEP-17-audit-29.md
-finding F17-29-02 and records/STEP-17-testing-01.md case C-27,
-break B-02. The stamp scan in brainstew/pages.py (_AS_OF) matched
+The stamp scan in brainstew/pages.py (_AS_OF) matched
 only the lower-case form as of, so a sentence-initial As of stamp
 with an impossible date raised no AS01 and a valid sentence-initial
-stamp was not carried for the search display. The landed form is
-stated in records/STEP-17-fix-21.md: the stamp words are matched
+stamp was not carried for the search display. The stated form is
+that the stamp words are matched
 case-insensitively, by case folding of the phrase.
-Broken revision output: Broken revision output: 3 failed, 2 passed at pre cure f8c250a; a sentence-initial As of stamp with the impossible date 2023-02-29 and a capitalised mid-sentence form returned no invalid stamp, and a valid sentence-initial stamp returned no valid stamp, while the lower-case and code controls passed.
 """
 
 import datetime

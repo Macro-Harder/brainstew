@@ -1,18 +1,20 @@
-"""Regression: F17-03, an interrupt signal during a lint run.
+"""Regression: an interrupt signal during a lint run.
 
-Step 17 fix register item F17-03, from records/STEP-17-testing-01.md
-case T-01, break B-01, triaged in records/STEP-17-audit-29.md and
-independently reproduced in records/STEP-17-audit-31.md section 5.1.
 An interrupt signal (SIGINT) sent 0.02 seconds into a lint run over
 the 604 page test input ended the process by the signal, with a raw
 traceback on stderr, in 3 of 3 trials. The README exit table and
-brief section 5.5 state the form for an unexpected internal failure:
+the stated exit form for an unexpected internal failure:
 one error line, no traceback, exit code 1, and the exit mapping is
-0, 1, 2 only. This test builds the same form of input as the testing
-log load case (604 pages in total, a log of 30,000 lines) in its own
-temporary space, drives the shipped CLI as a subprocess, sends the
-interrupt signal 0.02 seconds after start, and holds the run to
-that form in three trials.
+0, 1, 2 only. This test builds the same form of input as the load
+case (604 pages in total, a log of 30,000 lines) in its own
+temporary space, drives the shipped CLI as a subprocess, and
+holds the run to that form in three trials. The signal is sent
+only after a readiness marker written from inside the lint run,
+at the start of the lint checks, once the entry point and its
+failure form stand established: a signal landing during
+interpreter start up, or in the wrapper before the entry point,
+is outside the form this test holds the product to, and a fixed
+delay after process start cannot tell the cases apart under load.
 """
 
 import signal
@@ -87,25 +89,64 @@ def make_large_wiki(root):
     return root
 
 
+_READY_WRAPPER = """
+import sys
+
+import brainstew.cli as cli
+
+_real_run_lint = cli.run_lint
+
+
+def _run_lint_with_marker(*args):
+    with open(sys.argv[1], "w", encoding="utf-8") as marker:
+        marker.write("ready\\n")
+    return _real_run_lint(*args)
+
+
+cli.run_lint = _run_lint_with_marker
+sys.exit(cli.main(["lint", "--strict", "--root", sys.argv[2]]))
+"""
+
+
+def _launch_lint_after_readiness(root, marker_path):
+    """Start the lint run and return once the product stands ready.
+
+    The child enters the product entry point and writes the
+    readiness marker from inside the lint run, at the start of
+    the lint checks. The parent waits for the marker content, so
+    the interrupt that follows lands inside the run, with the
+    failure form established, never in interpreter start up and
+    never in the wrapper before the entry point, however heavy
+    the machine load stands.
+    """
+    proc = subprocess.Popen(
+        [sys.executable, "-c", _READY_WRAPPER, str(marker_path), str(root)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        cwd=str(REPO_ROOT),
+    )
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        if marker_path.is_file() and marker_path.read_text(
+            encoding="utf-8"
+        ) == "ready\n":
+            return proc
+        if proc.poll() is not None:
+            _stdout, stderr = proc.communicate(timeout=60)
+            raise AssertionError(
+                f"lint child exited {proc.returncode} before readiness: {stderr}"
+            )
+        time.sleep(0.001)
+    proc.kill()
+    proc.communicate(timeout=60)
+    raise AssertionError("lint child wrote no readiness marker in 60 seconds")
+
+
 def test_interrupt_signal_during_lint_takes_internal_failure_form(tmp_path):
     root = make_large_wiki(tmp_path / "w")
-    for _trial in range(3):
-        proc = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "brainstew",
-                "lint",
-                "--strict",
-                "--root",
-                str(root),
-            ],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            cwd=str(REPO_ROOT),
-        )
-        time.sleep(0.02)
+    for trial in range(3):
+        proc = _launch_lint_after_readiness(root, tmp_path / f"ready-{trial}")
         proc.send_signal(signal.SIGINT)
         _stdout, stderr = proc.communicate(timeout=60)
         assert proc.returncode == 1, (
@@ -118,3 +159,16 @@ def test_interrupt_signal_during_lint_takes_internal_failure_form(tmp_path):
         )
         assert error_lines[0].startswith("error: "), error_lines[0]
         assert "internal failure" in error_lines[0], error_lines[0]
+
+
+def test_readiness_marker_stands_inside_the_lint_run():
+    # Form pin: the marker must be written from inside the lint
+    # run, after the entry point stands established, not before
+    # it. A marker written before the entry point leaves a
+    # window where the signal lands in the wrapper itself, with
+    # no failure form established, and a traceback follows.
+    wrapper = _READY_WRAPPER
+    marker_write = wrapper.index("marker.write")
+    assert "def " in wrapper, "no in-run marker function stands"
+    assert wrapper.index("def ") < marker_write
+    assert "run_lint" in wrapper

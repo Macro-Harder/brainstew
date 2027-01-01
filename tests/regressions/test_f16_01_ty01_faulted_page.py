@@ -1,10 +1,9 @@
-"""Regression: F16-01, TY01 on a faulted page, from declared type.
+"""Regression: TY01 on a faulted page, from declared type.
 
-Step 16 fix register item F16-01, DQ-TY01 Route A form 1. A
+A
 faulted page lost its declared type, so TY01 could not fire on
 it. The cured form carries declared_type onto the FaultedPage
 form and lint compares it against the folder type.
-Broken revision output: 1 failed at pre cure 61d2e7f; a faulted page lost its declared type, so TY01 could not fire on it.
 """
 
 import subprocess

@@ -1,10 +1,9 @@
-"""Regression: F16-04, a citation after the full stop does not count.
+"""Regression: a citation after the full stop does not count.
 
-Step 16 fix register item F16-04. A citation placed after the
+A citation placed after the
 full stop was counted as cited, against the schema teaching
 that this form does not count. The cured form reports the
 citation finding and counts the claim as uncited.
-Broken revision output: 1 failed at pre cure 0499f65; a citation placed after the full stop was counted as cited.
 """
 
 import subprocess

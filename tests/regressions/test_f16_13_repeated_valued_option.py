@@ -1,9 +1,8 @@
-"""Regression: F16-13, a repeated valued option is refused.
+"""Regression: a repeated valued option is refused.
 
-Step 16 fix register item F16-13. Repeated valued options were
+Repeated valued options were
 silently accepted, last value wins. The cured form refuses a
 repeated valued option with a usage error at exit 2.
-Broken revision output: 2 failed at pre cure e137738; repeated valued options were silently accepted, last value wins.
 """
 
 import subprocess
