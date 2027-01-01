@@ -1,10 +1,9 @@
-"""Regression: R15-15, a page named directory is counted.
+"""Regression: a page named directory is counted.
 
-Step 15 fix register item R15-15. A directory named zz-dir.md
+A directory named zz-dir.md
 inside a page folder was counted nowhere, while strict lint
 passed in silence. The cured form counts it as a stray markdown
 file.
-Broken revision output: 1 failed at pre cure 95df743; a directory named zz-dir.md inside a page folder was counted nowhere, while strict lint passed in silence.
 """
 
 import subprocess

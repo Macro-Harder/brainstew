@@ -1,10 +1,9 @@
-"""Regression: R15-11, state changed during run detection.
+"""Regression: state changed during run detection.
 
-Step 15 fix register item R15-11. The brief section 11 state
+The stated state change rule
 changed during run detection was not implemented at all. The
 cured form records file states at discovery and reports a change
 made after discovery.
-Broken revision output: 1 failed at pre cure 95df743; a state change made after discovery was not reported.
 """
 
 import subprocess

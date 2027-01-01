@@ -1,10 +1,9 @@
-"""Regression: R15-09, search counts overlapping occurrences.
+"""Regression: search counts overlapping occurrences.
 
-Step 15 fix register item R15-09. Search occurrence counting
+Search occurrence counting
 used a non overlapping string count, so the term aa in the text
-aaa counted once per field. The cured form follows the brief
+aaa counted once per field. The cured form follows the stated rule
 section 5.8 overlapping reading: the measured case scores 12.
-Broken revision output: 1 failed at pre cure c16cd75; the term aa in the text aaa counted once per field, not in the overlapping form.
 """
 
 import subprocess

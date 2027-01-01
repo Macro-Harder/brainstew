@@ -1,10 +1,9 @@
-"""Regression: R15-10, a FIFO in a page folder does not hang.
+"""Regression: a FIFO in a page folder does not hang.
 
-Step 15 fix register item R15-10. A FIFO in a page folder hung
+A FIFO in a page folder hung
 lint and search indefinitely with no output. The cured form
 treats a non regular file in the recorded skipped or unreadable
-form the brief provides, and no command hangs on it.
-Broken revision output: 1 failed in 10.08s at pre cure 95df743, the test timeout form of the hang; a FIFO in a page folder hung lint and search with no output.
+form stated for it, and no command hangs on it.
 """
 
 import subprocess

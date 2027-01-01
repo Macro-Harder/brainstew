@@ -1,10 +1,9 @@
-"""Regression: R15-06, embedded input in fault text is bounded.
+"""Regression: embedded input in fault text is bounded.
 
-Step 15 fix register item R15-06. Fault and usage messages
+Fault and usage messages
 embedded unbounded input text: a roughly 3,000,000 byte damaged
 index line yielded a fault line of the same size. The cured form
 bounds the embedded excerpt.
-Broken revision output: 1 failed at pre cure 95df743; a roughly 3,000,000 byte damaged index line yielded a fault line of the same size.
 """
 
 import subprocess

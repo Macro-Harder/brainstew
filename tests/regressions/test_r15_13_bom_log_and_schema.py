@@ -1,9 +1,8 @@
-"""Regression: R15-13, a byte order mark stands accepted.
+"""Regression: a byte order mark stands accepted.
 
-Step 15 fix register item R15-13. A BOM broke the log grammar
+A BOM broke the log grammar
 and the schema title reading, though pages and the index accept
 a BOM. The cured form accepts a BOM in both places.
-Broken revision output: 2 failed at pre cure 31d761f; a BOM broke the log grammar and the schema title reading.
 """
 
 import subprocess

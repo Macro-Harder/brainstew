@@ -1,9 +1,8 @@
-"""Regression: R15-07, a malformed log prints its parser findings.
+"""Regression: a malformed log prints its parser findings.
 
-Step 15 fix register item R15-07. The malformed log command
+The malformed log command
 failure discarded the parser findings that carry its reason and
 printed a header only. The cured form prints the findings.
-Broken revision output: 1 failed at pre cure 37a3070; the malformed log command failure discarded the parser findings and printed a header only.
 """
 
 import subprocess

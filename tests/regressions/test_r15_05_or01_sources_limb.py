@@ -1,10 +1,9 @@
-"""Regression: R15-05, OR01 tests both limbs of its definition.
+"""Regression: OR01 tests both limbs of its definition.
 
-Step 15 fix register item R15-05. OR01 fired on a page standing
+OR01 fired on a page standing
 in the sources lists of other pages while its text asserted it
 was not so listed, a condition the code never tested. The cured
 form tests the sources limb as well as the link limb.
-Broken revision output: 1 failed at pre cure 2005475; OR01 did not fire on the sources limb of its definition.
 """
 
 import subprocess

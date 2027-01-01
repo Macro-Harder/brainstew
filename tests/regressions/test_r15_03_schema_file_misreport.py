@@ -1,10 +1,9 @@
-"""Regression: R15-03, a missing schema file in its own form.
+"""Regression: a missing schema file in its own form.
 
-Step 15 fix register item R15-03. A missing AGENTS.md was
+A missing AGENTS.md was
 swallowed and misreported as a SY01 skipped symlinked page,
 with a false IX01 name disagreement. The cured form records a
 schema failure on the page set and counts no skip for it.
-Broken revision output: 1 failed at pre cure 95df743; a missing AGENTS.md was misreported as a SY01 skipped symlinked page, with a false IX01 name disagreement.
 """
 
 import subprocess

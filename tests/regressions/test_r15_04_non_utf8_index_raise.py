@@ -1,10 +1,9 @@
-"""Regression: R15-04, a non UTF-8 index returns a fault value.
+"""Regression: a non UTF-8 index returns a fault value.
 
-Step 15 fix register item R15-04. A non UTF-8 index raised
+A non UTF-8 index raised
 ValueError out of parse_index and surfaced only as an internal
 failure. The cured form returns the fault in the index parse
 value, in the IX01 form, instead of raising.
-Broken revision output: 1 failed at pre cure 95df743; a non UTF-8 index raised ValueError out of parse_index and surfaced only as an internal failure.
 """
 
 import subprocess

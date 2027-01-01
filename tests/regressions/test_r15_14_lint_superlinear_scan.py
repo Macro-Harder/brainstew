@@ -1,17 +1,11 @@
-"""Regression: R15-14, lint time is not superlinear.
+"""Regression: lint time is not superlinear.
 
-Step 15 fix register item R15-14. Lint time was superlinear:
+Lint time was superlinear:
 2.64 seconds at 3,000 pages against 86.8 seconds at 20,000
-pages, crossing the sealed 60 second scale figure. The cured
+pages, crossing the stated 60 second scale figure. The cured
 form replaces the repeated whole set scans with lookup
 structures. This test times one lint run over 3,000 pages and
-holds it under 2.0 seconds. On this test fixture at 8,000
-pages the measured run time is 0.133 seconds on the cured code
-and 4.487 seconds on the pre cure code, both measured by
-brainstew-fix-18 in this sitting. The register measurements on
-the Breaker trees stand at 0.594 seconds cured and 2.64 seconds
-pre cure at 3,000 pages.
-Broken revision output: 1 failed at pre cure 2005475 in the strengthened form; one run_lint call over 8,000 pages took 4.487 seconds against the 2.0 second bound.
+holds it under 2.0 seconds.
 """
 
 import subprocess

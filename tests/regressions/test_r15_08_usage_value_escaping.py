@@ -1,10 +1,9 @@
-"""Regression: R15-08, usage fault lines escape argument values.
+"""Regression: usage fault lines escape argument values.
 
-Step 15 fix register item R15-08. Usage fault lines printed
+Usage fault lines printed
 argument values unescaped, so control characters and a newline
 in an --op value reached stderr raw and forged a new line. The
 cured form passes values through the Boundary 3 escaping helpers.
-Broken revision output: 1 failed at pre cure 37a3070; usage fault lines printed argument values unescaped, so a newline in an op value reached stderr raw and forged a new line.
 """
 
 import subprocess

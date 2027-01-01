@@ -1,11 +1,10 @@
-"""Regression: R15-12, closing stdout early gives no exception.
+"""Regression: closing stdout early gives no exception.
 
-Step 15 fix register item R15-12. Closing stdout early returned
+Closing stdout early returned
 exit 120 with a BrokenPipeError exception report on stderr, for
-all three commands, against the brief exit table of 0, 1, 2 only.
+all three commands, against the exit table of 0, 1, 2 only.
 The cured form produces no exception report and an exit code
-from the brief table.
-Broken revision output: 1 failed at pre cure 37a3070; closing stdout early returned exit 120 with a BrokenPipeError exception report on stderr, for all three commands.
+from the exit table.
 """
 
 import subprocess
