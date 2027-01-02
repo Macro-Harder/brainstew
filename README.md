@@ -132,6 +132,19 @@ The raw source `raw/river-ferry.txt` stays when the pages are removed. Raw mater
 - Upgrading a standing wiki: this version promises no upgrade path and no conversion duty for a wiki started from this kit, as `AGENTS.md` states. The tool is read only and never writes to the wiki, so reinstalling the tool with `pip install -e .` from the kit root changes no wiki page. Before and after a reinstall, run `wiki lint --strict --root .` over the standing wiki and compare the results; that lint check is the compatibility check this version offers, and it promises nothing beyond what the schema states. If a reinstall fails part way and leaves no wiki command, run the plain recovery reinstall, `pip install -e .` from the kit root, and then run the strict lint check again; the recovery reinstall restores the command and touches no wiki content.
 - The root confirmation duty compares two identifiers only. It does not detect a wrong wiki, and no command output claims that it does.
 
+## Potential problem causers
+
+These are the known ways this kit can still cause trouble. Read them before you trust a clean result.
+
+- Wrong folder: each command uses the folder you run it from unless you name a root with `--root`. The tool prints the root it used, but it cannot tell whether that root is the wiki you meant. Check the printed root when a result looks wrong.
+- A clean lint result is not proof that the pages are right. Lint checks the page structure and whether citations are present. It does not check whether a citation supports the claim beside it, and it does not judge whether a claim is true.
+- A changed source file can pass unnoticed. No command in this version notices when a file under `raw/` changes or is swapped, so lint can stay clean over pages built from an older copy. Keep your own copy of source files that matter, and compare them yourself when you need that check.
+- There is no upgrade promise. A later version may not convert a wiki started from this kit. Reinstalling the tool changes no wiki page, and the check this version offers is strict lint before and after the reinstall, with the results compared.
+- Python 3.10 is stated as the floor, but it is not yet proved by running the kit on Python 3.10 itself. The install is proved on Python 3.14.4. Treat Python 3.10 as not ready until you have run the install and the tests on it yourself.
+- The install can stop without network access. It needs network access or a pip cache that already holds the setuptools build backend, and no ready made package file ships in this tree. In a fresh place with neither, the install stops before the `wiki` command exists.
+- Two writers at once are not covered. Do not have two people or two agents edit the same wiki at the same time, and take care when a write is stopped part way through. Check the page, the index, and the log after any stopped write, then run strict lint before you rely on the wiki again.
+- Removing the example pages takes care. Deleting only the four page files leaves links and index entries pointing at pages that are gone. Follow the removal order above, record the removal in the log, and finish only when strict lint stands clean.
+
 ## License
 
 Licensed under the Apache License, Version 2.0. See the `LICENSE` file for the full text.
