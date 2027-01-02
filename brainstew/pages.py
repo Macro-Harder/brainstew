@@ -160,6 +160,7 @@ class PageSet:
     schema_failure: str | None = None
     file_states: tuple[tuple[str, int, int], ...] = ()
     discovery_failures: tuple[str, ...] = ()
+    unlistable_folders: tuple[str, ...] = ()
     load_failure: str | None = None
     root: str = ""
     state_snapshot: tuple = ()
@@ -488,7 +489,8 @@ def _guarded_open(
             raise _GuardedReadProblem(
                 "the " + label + " file is a symlink and is refused"
             ) from exc
-        raise
+        else:
+            raise
     try:
         state = os.fstat(descriptor)
     except OSError:
@@ -584,14 +586,10 @@ def _schema_name_read(
     line was read from.
     """
     schema_file = root / "AGENTS.md"
-    try:
-        checked = os.lstat(schema_file)
-        if expected_identity is None:
-            expected = _identity_from_state(checked)
-        else:
-            expected = expected_identity
-    except OSError:
-        expected = None
+    if expected_identity is not None:
+        expected = expected_identity
+    else:
+        expected = identity_of(schema_file)
     try:
         descriptor, state = _guarded_open(schema_file, expected, "schema")
     except _GuardedReadProblem as exc:
@@ -835,6 +833,7 @@ def discover_pages(root: pathlib.Path) -> PageSet:
     skipped: list[str] = []
     folder_strays: list[str] = []
     discovery_failures: list[str] = []
+    unlistable_folders: list[str] = []
     load_failure: str | None = None
     file_states: list[tuple[str, int, int]] = []
     taken: set[pathlib.Path] = set()
@@ -854,6 +853,7 @@ def discover_pages(root: pathlib.Path) -> PageSet:
                 )
             except OSError as exc:
                 skipped.append(str(folder))
+                unlistable_folders.append(str(folder))
                 discovery_failures.append(
                     "the page folder could not be listed: "
                     + str(folder)
@@ -873,6 +873,7 @@ def discover_pages(root: pathlib.Path) -> PageSet:
                 continue
             except OSError as exc:
                 skipped.append(str(folder))
+                unlistable_folders.append(str(folder))
                 discovery_failures.append(
                     "the page folder could not be listed: "
                     + str(folder)
@@ -1177,6 +1178,7 @@ def discover_pages(root: pathlib.Path) -> PageSet:
         schema_failure=schema_failure,
         file_states=tuple(file_states),
         discovery_failures=tuple(discovery_failures),
+        unlistable_folders=tuple(unlistable_folders),
         load_failure=load_failure,
         root=str(root),
         state_snapshot=tuple(snapshot_entries),

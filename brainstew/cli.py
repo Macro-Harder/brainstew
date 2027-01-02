@@ -123,6 +123,10 @@ Options stand in any order.
              print this help and run nothing; junk standing with a help
              flag is a usage fault at exit 2
 
+A tying file that stands present and unreadable fails the
+log read at exit 1 with the fault named and no header or
+entries printed, the -n 0 form included, and a missing tying
+file stands at exit 2. Log does not read the index content.
 Every other log read parses the whole log file, a tail read
 included. One malformed entry anywhere in the file blocks every
 such log read
@@ -892,7 +896,9 @@ def _run_log(request: _LogRequest) -> int:
     The verdict stands before printing starts in every
     branch, so a broken pipe during printing returns that
     verdict and never a failure code standing in for a
-    code not yet computed.
+    code not yet computed. A tying read problem returns
+    the _tying_fault result naming the root, the command,
+    and the problem detail.
     """
     command = CliCommand.Log
     verdict = map_exit(command, Outcome.InternalFailure).value
@@ -904,6 +910,25 @@ def _run_log(request: _LogRequest) -> int:
             return _missing_tying(request.root, command, resolved)
         if not isinstance(resolved, Resolved):
             raise TypeError("root resolution returned an unknown form")
+        root_path = pathlib.Path(request.root)
+        # A tying file that stands present but unreadable fails
+        # the log read closed before any header or entry is
+        # printed, in the same tying fault form the other
+        # commands use, index named before log, the zero count
+        # form included as the limit 0 search form stands. Log
+        # opens each tying file through the guarded point of
+        # use read and closes the index without parsing, so no
+        # index content enters the report and malformed index
+        # content does not block a log read. A deleted tying
+        # file never reaches here: root resolution names it
+        # missing at exit 2.
+        try:
+            with _open_tying(root_path, resolved, "index.md"):
+                pass
+            with _open_tying(root_path, resolved, "log.md"):
+                pass
+        except TyingReadProblem as problem:
+            return _tying_fault(request.root, command, problem.detail)
         if request.count == 0:
             # A run with -n 0 returns the header only and reads no
             # entries, as stated.
@@ -918,7 +943,6 @@ def _run_log(request: _LogRequest) -> int:
             )
             _emit_stdout(ZERO_COUNT_LINE + "\n")
             return verdict
-        root_path = pathlib.Path(request.root)
         log_state = file_state_snapshot(root_path / "wiki" / "log.md")
         try:
             with _open_tying(root_path, resolved, "log.md") as handle:
@@ -1137,7 +1161,11 @@ def _run_lint(request: _LintRequest) -> int:
     No empty log cross check stands here: an empty log parses
     to a Parsed result holding no entries, and the log
     completeness gap is a lint matter only under LG03, in the
-    form stated for that check.
+    form stated for that check. A tying read problem returns
+    the _tying_fault result naming the root, the command, and
+    the problem detail, with the state changed line first
+    where the state changed during the run. A broken pipe on
+    that line returns the standing code.
     """
     command = CliCommand.Lint
     mode = LintMode.Strict if request.strict else LintMode.Plain
@@ -1183,7 +1211,9 @@ def _run_lint(request: _LintRequest) -> int:
     except TyingReadProblem as problem:
         if state_changed_during_run(page_set):
             _emit_stdout(STATE_CHANGED_LINE + "\n")
-        return _tying_fault(request.root, command, problem.detail)
+            return _tying_fault(request.root, command, problem.detail)
+        else:
+            return _tying_fault(request.root, command, problem.detail)
     result = run_lint(page_set, index, log_result, mode, page_set.schema_name)
     standing = _tying_standing_detail(resolved, root_path)
     if standing is not None:
@@ -1209,7 +1239,9 @@ def _run_search(request: _SearchRequest) -> int:
     The verdict stands from the hits before printing
     starts, so a broken pipe during printing returns that
     verdict: a successful large search previewed through
-    a closing pipe never exits as no hits.
+    a closing pipe never exits as no hits. A tying read
+    problem returns the _tying_fault result naming the
+    root, the command, and the problem detail.
     """
     command = CliCommand.Search
     resolved = resolve_root(pathlib.Path(request.root))
@@ -1236,6 +1268,22 @@ def _run_search(request: _SearchRequest) -> int:
         )
         _emit_stderr(fault.line + "\n")
         return map_exit(command, Outcome.UsageOrRefusal).value
+    # A tying file that stands present but unreadable fails
+    # the search closed before any header or hit is printed,
+    # in the same tying fault form the other commands use,
+    # index named before log. Search opens each tying file
+    # through the guarded point of use read and parses
+    # neither, so no tying file content enters the report
+    # and malformed tying content stays a lint and log
+    # matter. A deleted tying file never reaches here: root
+    # resolution names it missing at exit 2.
+    try:
+        with _open_tying(root_path, resolved, "index.md"):
+            pass
+        with _open_tying(root_path, resolved, "log.md"):
+            pass
+    except TyingReadProblem as problem:
+        return _tying_fault(request.root, command, problem.detail)
     changed = _root_changed_detail(resolved, root_path)
     if changed is not None:
         return _tying_fault(request.root, command, changed)

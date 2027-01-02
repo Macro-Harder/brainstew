@@ -979,8 +979,11 @@ def run_lint(
                 "pages, compared case insensitively",
             )
 
-    # Skipped symlinked files and folders, as SY01 warnings.
-    # Only the schema file at the root itself is suppressed
+    # Skipped files and folders, as SY01 warnings. A folder
+    # skipped because it could not be listed is named for
+    # that condition, never as symlinked, and the discovery
+    # failure line beside it keeps the true reason. Only the
+    # schema file at the root itself is suppressed
     # here, because the schema fault stands in its own IX01
     # form in the index checks below. A symlinked file named
     # AGENTS.md inside a page folder is a skipped symlinked
@@ -988,15 +991,26 @@ def run_lint(
     schema_path = (
         pathlib.Path(page_set.root) / "AGENTS.md" if page_set.root else None
     )
+    unlistable = set(page_set.unlistable_folders)
     for skipped_path in page_set.skipped:
         if schema_path is not None and pathlib.Path(skipped_path) == schema_path:
             continue
+        if skipped_path in unlistable:
+            fault_text = (
+                "skipped page folder that could not be listed: "
+                + skipped_path
+            )
+        else:
+            fault_text = (
+                "skipped symlinked page file or folder: "
+                + skipped_path
+            )
         emit(
             wiki_group,
             CheckCode.SY01,
             Severity.Warning,
             WikiLocation(),
-            f"skipped symlinked page file or folder: {skipped_path}",
+            fault_text,
         )
 
     # Index checks.

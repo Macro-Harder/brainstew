@@ -157,7 +157,9 @@ def _parse_log_lines(lines, select_op, select_count):
     count entries matching select_op are retained, in file
     order, while every line of the file still stands
     validated and one malformed entry anywhere still blocks
-    the read. No size ceiling value stands in this form.
+    the read. No size ceiling value stands in this form. A
+    line that cannot be decoded returns a Malformed result
+    carrying the finding that names the failure.
     """
     findings: list[Finding] = []
     if select_count is None:

@@ -52,7 +52,7 @@ Search the pages:
 wiki search ferry --limit 10 --root .
 ```
 
-A page matches when any query term matches, case insensitively, as a substring of its title, summary, tags, or body. Hits are scored, with title matches weighing most, and each hit line shows the page slug, its type, its score, its summary, and its updated date. The search header names the root and the command, then gives `hits`, `matched`, and `limit` lines. On a search that returns hit lines, `hits` is the number of hit lines returned and `matched` is the full number of pages that matched. The default limit is 10. When `matched` stands above `hits`, more pages matched than are shown, and a larger `--limit` returns more of them. `--limit 0` returns the header only, with the full matched page count in the header. `--limit 0` with at least one match exits 0, and `--limit 0` with no match exits 1, the same exit codes as a search that returns hits or finds none.
+A page matches when any query term matches, case insensitively, as a substring of its title, summary, tags, or body. Hits are scored, with title matches weighing most, and each hit line shows the page slug, its type, its score, its summary, and its updated date. The search header names the root and the command, then gives `hits`, `matched`, and `limit` lines. On a search that returns hit lines, `hits` is the number of hit lines returned and `matched` is the full number of pages that matched. The default limit is 10. When `matched` stands above `hits`, more pages matched than are shown, and a larger `--limit` returns more of them. `--limit 0` returns the header only, with the full matched page count in the header. `--limit 0` with at least one match exits 0, and `--limit 0` with no match exits 1, the same exit codes as a search that returns hits or finds none. Search does not read the index or log content, but a tying file that stands present and unreadable fails the search at exit 1 with the fault named and no header or hits printed, and a missing tying file stands at exit 2.
 
 Read the log:
 
@@ -61,7 +61,7 @@ wiki log -n 10 --root .
 wiki log -n 5 --op ingest --root .
 ```
 
-Entries come back in file order, newest last. The `--op` option filters to one operation: `ingest`, `query`, or `lint`. A value of `-n 0` returns the header only, at exit 0, reads and parses no entries, and a malformed log does not block it; every other log read parses the whole log file.
+Entries come back in file order, newest last. The `--op` option filters to one operation: `ingest`, `query`, or `lint`. A value of `-n 0` returns the header only, at exit 0, reads and parses no entries, and a malformed log does not block it; every other log read parses the whole log file. Log does not read the index content, but a tying file that stands present and unreadable fails the log read at exit 1 with the fault named and no header or entries printed, the `-n 0` form included, and a missing tying file stands at exit 2.
 
 Exit codes follow one table for the three commands. Exit 0 means success: lint found no errors, search returned at least one hit, or log returned its entries or a valid empty result under the filter. A log filter that matches no entries is a valid empty result and stands at exit 0. Exit 1 means a command specific failure: lint found one or more errors, search found no hits, or the log file could not be read as log entries. A search with no hits stands at exit 1 under this table. It is not a fault in the wiki and it is not an internal failure. Exit 1 also covers an unexpected internal failure, which prints one error line and no traceback. Exit 2 means a usage fault or a refused root, such as a root reached through a symlink.
 
@@ -74,7 +74,7 @@ Lint findings carry one of these codes. The list below is the full set the tool 
 - `FM02`: a frontmatter field value is not valid, including a sources entry or raw path in the wrong form, and a page that cannot be read.
 - `TY01`: the page type does not match the folder the page stands in.
 - `DU01`: two pages share one slug, compared without regard to letter case.
-- `SY01`: a symlinked page file or page folder was skipped in discovery. This code is a warning.
+- `SY01`: a symlinked page file or page folder was skipped in discovery, or a page folder could not be listed and was skipped. This code is a warning.
 - `LK01`: a double bracket link names a slug that no page carries.
 - `OR01`: no other page links to this page, and it is not listed as a source page for a raw file. This code is a warning.
 - `IX01`: the index does not list every page exactly once under its type heading. The same code covers a missing index file, a missing index title line, and a disagreement between the index title line and the schema title line.
