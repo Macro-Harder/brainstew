@@ -5,10 +5,14 @@ the product, and none names the people, papers, or registers
 behind the work. Live rules stand stated in the text itself.
 Workflow step references in the shipped workflow texts are
 product text and stand; build step references in code and tests
-do not.
+do not. Tracked filenames are shipped text too: a tracked path
+must name the behaviour it holds, never a register, finding, or
+build step token. Product finding codes are product vocabulary
+and stand in a filename as they stand in the text.
 """
 
 import re
+import subprocess
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -61,6 +65,18 @@ BANNED_PATTERNS = (
     r"\bbuild head [0-9a-f]{7,}\b",
 )
 CODE_STEP_PATTERN = r"\bStep \d+"
+FILENAME_PATTERNS = (
+    r"(?:^|[/_.\-])(?:" + "fix" + r"|" + "step" + r")\d+(?:[/_.\-]|$)",
+    r"(?:^|[/_.\-])f1[67][_\-]\d+(?:[/_.\-]|$)",
+    r"(?:^|[/_.\-])r15[_\-]\d+(?:[/_.\-]|$)",
+    r"(?:^|[/_.\-])" + "oc" + r"\d+(?:[/_.\-]|$)",
+    r"(?:^|[/_.\-])(?:ac|op|rf|s13)[_\-]\d+(?:[/_.\-]|$)",
+    r"(?:^|[/_.\-])dq\d+[_\-]\d+(?:[/_.\-]|$)",
+    r"(?:^|[/_.\-])brainstew[_\-](?:build|fix|audit|pm)[_\-]\d+",
+    r"(?:^|[/_.\-])" + "regis" + r"ter(?:[/_.\-]|$)",
+    r"(?:^|[/_.\-])" + "des" + r"ign[_\-]",
+    r"(?:^|[/_.\-])" + "rec" + r"ords[/_.\-]",
+)
 
 
 SHIPPED_ROOTS = ("brainstew", "tests", "wiki", "raw", ".agents", ".github")
@@ -95,4 +111,39 @@ def test_tracked_text_carries_no_unshipped_references():
             if rel.startswith(("brainstew/", "tests/")):
                 if re.search(CODE_STEP_PATTERN, line):
                     hits.append(rel + ":" + str(number) + ": " + line.strip())
+    assert hits == [], "\n".join(hits)
+
+
+def tracked_filenames():
+    if (REPO_ROOT / ".git").exists():
+        result = subprocess.run(
+            ["git", "ls-files"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode == 0:
+            return [line for line in result.stdout.splitlines() if line]
+    names = []
+    candidates = [path for path in sorted(REPO_ROOT.iterdir()) if path.is_file()]
+    for root_name in SHIPPED_ROOTS:
+        candidates.extend(sorted((REPO_ROOT / root_name).rglob("*")))
+    for path in candidates:
+        if not path.is_file():
+            continue
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        if "__pycache__" in rel:
+            continue
+        names.append(rel)
+    return sorted(set(names))
+
+
+def test_tracked_filenames_carry_no_register_tokens():
+    hits = []
+    for name in tracked_filenames():
+        for pattern in FILENAME_PATTERNS:
+            if re.search(pattern, name, flags=re.IGNORECASE):
+                hits.append(name)
+                break
     assert hits == [], "\n".join(hits)
